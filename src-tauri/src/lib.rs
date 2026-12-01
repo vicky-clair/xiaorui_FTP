@@ -8,6 +8,7 @@ mod commands;
 mod error;
 mod known_hosts;
 mod local_fs;
+mod local_metrics;
 mod local_pty;
 mod models;
 mod protocols;

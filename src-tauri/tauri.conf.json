@@ -29,6 +29,9 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "publisher": "xiaorui",
+    "copyright": "Copyright (c) 2026 xiaorui",
+    "shortDescription": "xiaorui_FTP - 现代跨平台文件传输与安全运维客户端",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -38,7 +41,7 @@
     ],
     "windows": {
       "nsis": {
-        "installMode": "currentUser",
+        "installMode": "both",
         "languages": ["SimpChinese", "English"]
       }
     },

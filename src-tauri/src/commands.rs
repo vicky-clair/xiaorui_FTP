@@ -20,6 +20,7 @@ use crate::audit::{AuditCategory, AuditEntry, AuditLogger, AuditSeverity};
 use crate::error::{AppError, AppResult};
 use crate::known_hosts::{KnownHostEntry, KnownHostsStore};
 use crate::local_fs;
+use crate::local_metrics::LocalMetricsCollector;
 use crate::local_pty::{self, LocalShellOption, LocalTerminalDefaults};
 use crate::models::parse_quick_connect_uri;
 use crate::models::{
@@ -89,6 +90,8 @@ pub struct AppState {
     pub tunnels: RwLock<HashMap<String, ActiveTunnel>>,
     /// 后台并发传输队列管理器
     pub transfers: TransferManager,
+    /// 本机纯原生系统监控有状态采集器（零子进程）
+    pub local_metrics: Arc<LocalMetricsCollector>,
 }
 
 impl AppState {
@@ -110,6 +113,7 @@ impl AppState {
             terminal_windows: RwLock::new(HashMap::new()),
             tunnels: RwLock::new(HashMap::new()),
             transfers: TransferManager::new(3),
+            local_metrics: Arc::new(LocalMetricsCollector::new()),
         })
     }
 
@@ -1386,65 +1390,13 @@ pub async fn remote_server_metrics(
     fs.server_metrics().await
 }
 
-/// 采集当前本机操作系统的实时硬件规格、网卡流量与多磁盘信息（Windows 静默无黑框执行）
+/// 采集当前本机操作系统的实时硬件规格、网卡流量与多磁盘信息（纯原生系统 API，零子进程）
 #[tauri::command]
-pub async fn local_server_metrics() -> AppResult<ServerMetrics> {
-    tokio::task::spawn_blocking(|| -> AppResult<ServerMetrics> {
-        #[cfg(windows)]
-        let output = {
-            use std::os::windows::process::CommandExt;
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            std::process::Command::new("powershell.exe")
-                .args([
-                    "-NoProfile",
-                    "-Command",
-                    sftp::build_windows_metrics_script(),
-                ])
-                .creation_flags(CREATE_NO_WINDOW)
-                .output()
-                .map_err(|e| AppError::Protocol(format!("采集本机 Windows 监控指标失败: {}", e)))?
-        };
-
-        #[cfg(not(windows))]
-        let output = {
-            let script = r#"
-OS=$(grep -m1 "^PRETTY_NAME=" /etc/os-release 2>/dev/null | cut -d= -f2- | tr -d "\"")
-[ -z "$OS" ] && OS=$(uname -s 2>/dev/null || echo "Unix")
-OS_FAM="linux"
-[ "$(uname -s 2>/dev/null)" = "Darwin" ] && OS_FAM="macos"
-HOST=$(hostname 2>/dev/null || true)
-UPTIME=$(awk '{print int($1)}' /proc/uptime 2>/dev/null || true)
-CORES=$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 0)
-LOAD=$(awk '{print $1, $2, $3}' /proc/loadavg 2>/dev/null || true)
-MEM_T=0; MEM_U=0
-if [ -r /proc/meminfo ]; then
-  MEM_T=$(awk '/^MemTotal:/{print $2*1024}' /proc/meminfo)
-  MEM_A=$(awk '/^MemAvailable:/{print $2*1024}' /proc/meminfo)
-  MEM_U=$((MEM_T - MEM_A))
-fi
-echo "OS_FAMILY=$OS_FAM"
-echo "OS=$OS"
-echo "HOST=$HOST"
-echo "UPTIME=$UPTIME"
-echo "CORES=$CORES"
-echo "LOAD=$LOAD"
-echo "MEM=$MEM_U:$MEM_T"
-echo "DISKS_BEGIN"
-(df -kP -T 2>/dev/null || df -kP 2>/dev/null) | tail -n +2
-echo "DISKS_END"
-"#;
-            std::process::Command::new("sh")
-                .args(["-c", script])
-                .output()
-                .map_err(|e| AppError::Protocol(format!("采集本机系统监控指标失败: {}", e)))?
-        };
-
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        sftp::parse_server_metrics(&stdout)
-            .ok_or_else(|| AppError::Protocol("无法解析本机硬件与磁盘监控数据".into()))
-    })
-    .await
-    .map_err(|e| AppError::Protocol(format!("本机监控采集任务异常: {}", e)))?
+pub async fn local_server_metrics(state: State<'_, AppState>) -> AppResult<ServerMetrics> {
+    let collector = state.local_metrics.clone();
+    tokio::task::spawn_blocking(move || collector.collect())
+        .await
+        .map_err(|e| AppError::Protocol(format!("本机监控采集任务异常: {}", e)))?
 }
 
 /// 为指定 SSH 会话创建本地回环端口转发隧道（`127.0.0.1:local_port -> remote_host:remote_port`）

@@ -698,12 +698,10 @@ fn build_shell_command(profile: &str, cwd: Option<&str>) -> AppResult<CommandBui
             c
         }
         "powershell" | "default" | "" => {
+            // 仅以纯交互模式启动（不传递 `-Command` 内联脚本参数），依赖 Windows ConPTY 原生 UTF-8 管道，
+            // 彻底规避终端安全软件（如卡巴斯基 PDM）对“子进程携带 -Command 执行脚本”的行为误报
             let mut c = CommandBuilder::new("powershell.exe");
             c.arg("-NoLogo");
-            c.arg("-NoExit");
-            // 统一 Windows PowerShell 5.1 交互控制台输入/输出为 UTF-8，防止中文在 xterm.js 中乱码
-            c.arg("-Command");
-            c.arg("[Console]::InputEncoding = [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); $null = chcp 65001");
             c
         }
         "gitbash" => {
@@ -720,11 +718,8 @@ fn build_shell_command(profile: &str, cwd: Option<&str>) -> AppResult<CommandBui
             CommandBuilder::new(wsl)
         }
         "cmd" => {
-            let mut c = CommandBuilder::new("cmd.exe");
-            // 自动切至 UTF-8 代码页（65001），消除 Windows 中文 CMD 目录与输出在 xterm.js 中的 GBK 乱码
-            c.arg("/K");
-            c.arg("chcp 65001>nul");
-            c
+            // 仅以纯交互模式启动 CMD（不传递 `/K` 自动执行指令），由 ConPTY 原生承接 Unicode 输出
+            CommandBuilder::new("cmd.exe")
         }
         other => {
             return Err(AppError::SecurityPolicy(format!(
