@@ -134,7 +134,7 @@ impl TransferManager {
                 .await
                 .insert(task.id.clone(), cancel_flag.clone());
         }
-        let _ = app.emit(TRANSFER_EVENT, &task);
+        let _ = app.emit_to("main", TRANSFER_EVENT, &task);
 
         let tasks_ref = self.tasks.clone();
         let cancels_ref = self.cancels.clone();
@@ -189,7 +189,7 @@ impl TransferManager {
                         t.transferred_bytes = done;
                         t.total_bytes = total.max(t.total_bytes);
                         t.speed_bps = speed;
-                        let _ = app_inner.emit(TRANSFER_EVENT, t.clone());
+                        let _ = app_inner.emit_to("main", TRANSFER_EVENT, t.clone());
                     }
                 });
             });
@@ -214,7 +214,7 @@ impl TransferManager {
                         t.total_bytes = t.total_bytes.max(bytes);
                         t.speed_bps = 0;
                         t.status = TransferStatus::Completed;
-                        let _ = app.emit(TRANSFER_EVENT, t.clone());
+                        let _ = app.emit_to("main", TRANSFER_EVENT, t.clone());
                     }
                 }
                 Err(AppError::Cancelled) => {
@@ -258,7 +258,7 @@ impl TransferManager {
             t.status = status;
             t.speed_bps = 0;
             t.error = error;
-            let _ = app.emit(TRANSFER_EVENT, t.clone());
+            let _ = app.emit_to("main", TRANSFER_EVENT, t.clone());
         }
     }
 }

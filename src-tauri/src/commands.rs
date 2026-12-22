@@ -47,6 +47,9 @@ const PTY_MAX_CHUNK_BYTES: usize = 16 * 1024;
 const PTY_MAX_BYTES_PER_SEC: usize = 1024 * 1024;
 /// 本地日志导出文件最大体积（10 MB）
 const MAX_TEXT_EXPORT_BYTES: usize = 10 * 1024 * 1024;
+/// 活跃 PTY 数量上限（单窗口与全局），防止异常循环打开终端耗尽系统线程与句柄
+const MAX_PTYS_PER_WINDOW: usize = 16;
+const MAX_PTYS_GLOBAL: usize = 32;
 
 /// 活跃交互式 SSH PTY 实例（绑定所属会话与创建窗口，防范跨窗口越权操控）
 pub struct ActivePty {
@@ -135,14 +138,13 @@ impl AppState {
         Ok(())
     }
 
-    /// 校验窗口对指定 `session_id` 的访问授权（主窗口可访问全部会话；`term-*` 仅限访问其绑定会话）
-    async fn ensure_window_session_access(
+    /// 内部可测实现：按窗口标签校验对指定 `session_id`（含本地终端 `"__local__"`）的访问授权
+    async fn check_window_session_access(
         &self,
-        window: &WebviewWindow,
+        label: &str,
         session_id: &str,
         action: &str,
     ) -> AppResult<()> {
-        let label = window.label();
         if label == "main" {
             return Ok(());
         }
@@ -161,10 +163,43 @@ impl AppState {
                 &format!("拦截跨会话越权调用 '{}' (session={})", action, session_id),
             );
             return Err(AppError::PermissionDenied(
-                "安全策略拒绝：当前独立终端窗口无权访问其他远程会话".into(),
+                "安全策略拒绝：当前独立终端窗口无权访问其他远程会话或本地终端".into(),
             ));
         }
         Ok(())
+    }
+
+    /// 校验活跃 PTY 数量是否超出单窗口与全局配额上限
+    async fn ensure_pty_quota(&self, owner_window: &str) -> AppResult<()> {
+        let guard = self.ptys.read().await;
+        if guard.len() >= MAX_PTYS_GLOBAL {
+            return Err(AppError::SecurityPolicy(format!(
+                "全局活跃终端数已达上限（{}），请先关闭闲置终端后再新建",
+                MAX_PTYS_GLOBAL
+            )));
+        }
+        let win_count = guard
+            .values()
+            .filter(|p| p.owner_window == owner_window)
+            .count();
+        if win_count >= MAX_PTYS_PER_WINDOW {
+            return Err(AppError::SecurityPolicy(format!(
+                "当前窗口活跃终端数已达上限（{}），请先关闭部分标签后再新建",
+                MAX_PTYS_PER_WINDOW
+            )));
+        }
+        Ok(())
+    }
+
+    /// 校验窗口对指定 `session_id` 的访问授权（主窗口可访问全部会话；`term-*` 仅限访问其绑定会话）
+    async fn ensure_window_session_access(
+        &self,
+        window: &WebviewWindow,
+        session_id: &str,
+        action: &str,
+    ) -> AppResult<()> {
+        self.check_window_session_access(window.label(), session_id, action)
+            .await
     }
 
     /// 在独立终端窗口关闭时回收其会话绑定记录，并兜底关闭该窗口名下全部活跃 PTY（含远端通道与本地子进程）
@@ -184,6 +219,30 @@ impl AppState {
         for tx in to_close {
             let _ = tx.send(PtyCommand::Close).await;
         }
+    }
+
+    /// 应用退出前统一回收全部活跃 PTY（含本地 Shell 子进程与远端 SSH 通道）及所有 SSH 端口转发隧道
+    pub async fn shutdown_all(&self) {
+        let pty_txs: Vec<tokio::sync::mpsc::Sender<PtyCommand>> = {
+            let mut ptys = self.ptys.write().await;
+            ptys.drain().map(|(_, p)| p.cmd_tx).collect()
+        };
+        for tx in pty_txs {
+            let _ = tx.send(PtyCommand::Close).await;
+        }
+
+        let tunnel_txs: Vec<tokio::sync::oneshot::Sender<()>> = {
+            let mut tunnels = self.tunnels.write().await;
+            tunnels
+                .drain()
+                .filter_map(|(_, mut t)| t.shutdown_tx.take())
+                .collect()
+        };
+        for tx in tunnel_txs {
+            let _ = tx.send(());
+        }
+
+        self.terminal_windows.write().await.clear();
     }
 
     /// 供窗口关闭事件钩子无锁查询是否启用“关闭时最小化到托盘”
@@ -239,9 +298,13 @@ pub struct DownloadRequest {
 // 站点管理与本地备份导入导出
 // ============================================================================
 
-/// 获取所有已保存站点列表
+/// 获取所有已保存站点列表（仅主窗口可调用）
 #[tauri::command]
-pub async fn list_sites(state: State<'_, AppState>) -> AppResult<Vec<SiteConfig>> {
+pub async fn list_sites(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+) -> AppResult<Vec<SiteConfig>> {
+    state.ensure_main_window(&window, "list_sites")?;
     state.store.list()
 }
 
@@ -340,9 +403,13 @@ pub async fn check_ssh_agent_status() -> AgentStatus {
     sftp::check_ssh_agent_status().await
 }
 
-/// 列出所有已信任的 SSH 主机公钥指纹记录
+/// 列出所有已信任的 SSH 主机公钥指纹记录（仅主窗口可调用）
 #[tauri::command]
-pub async fn list_known_hosts(state: State<'_, AppState>) -> AppResult<Vec<KnownHostEntry>> {
+pub async fn list_known_hosts(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+) -> AppResult<Vec<KnownHostEntry>> {
+    state.ensure_main_window(&window, "list_known_hosts")?;
     state.known_hosts.list()
 }
 
@@ -834,7 +901,7 @@ pub async fn disconnect_session(
     // 1. 取消该会话名下所有尚未完成的排队/运行中传输任务并同步通知前端
     let cancelled_tasks = state.transfers.cancel_by_session(&session_id).await;
     for task in cancelled_tasks {
-        let _ = app.emit(TRANSFER_EVENT, task);
+        let _ = app.emit_to("main", TRANSFER_EVENT, task);
     }
 
     // 2. 关闭该会话名下所有活跃 PTY 通道
@@ -905,9 +972,13 @@ pub async fn disconnect_session(
     Ok(())
 }
 
-/// 列出当前所有已连接的远程会话
+/// 列出当前所有已连接的远程会话（仅主窗口可调用）
 #[tauri::command]
-pub async fn list_sessions(state: State<'_, AppState>) -> AppResult<Vec<SessionInfo>> {
+pub async fn list_sessions(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+) -> AppResult<Vec<SessionInfo>> {
+    state.ensure_main_window(&window, "list_sessions")?;
     let guard = state.sessions.read().await;
     Ok(guard.values().map(|s| s.info.clone()).collect())
 }
@@ -916,13 +987,17 @@ pub async fn list_sessions(state: State<'_, AppState>) -> AppResult<Vec<SessionI
 // 远程文件系统操作
 // ============================================================================
 
-/// 列举指定远程目录下的文件与子目录
+/// 列举指定远程目录下的文件与子目录（按窗口会话归属授权）
 #[tauri::command]
 pub async fn remote_list_dir(
+    window: WebviewWindow,
     state: State<'_, AppState>,
     session_id: String,
     path: String,
 ) -> AppResult<Vec<FileEntry>> {
+    state
+        .ensure_window_session_access(&window, &session_id, "remote_list_dir")
+        .await?;
     let fs = state.get_fs(&session_id).await?;
     let norm = normalize_remote_path(&path);
     let entries = fs.list_dir(&norm).await?;
@@ -932,15 +1007,27 @@ pub async fn remote_list_dir(
     Ok(entries)
 }
 
-/// 在远程服务器新建文件夹
+/// 在远程服务器新建文件夹（按窗口会话归属授权并记录审计日志）
 #[tauri::command]
 pub async fn remote_mkdir(
+    window: WebviewWindow,
     state: State<'_, AppState>,
     session_id: String,
     path: String,
 ) -> AppResult<()> {
+    state
+        .ensure_window_session_access(&window, &session_id, "remote_mkdir")
+        .await?;
     let fs = state.get_fs(&session_id).await?;
-    fs.mkdir(&path).await
+    fs.mkdir(&path).await?;
+    state.audit.record(
+        AuditSeverity::Info,
+        AuditCategory::FileOp,
+        "remote_mkdir",
+        &path,
+        &format!("新建远程目录 (session={})", session_id),
+    );
+    Ok(())
 }
 
 /// 删除远程文件或目录（仅主窗口可调用，并写入安全审计日志）
@@ -1350,28 +1437,38 @@ pub async fn enqueue_download(
     Ok(queued)
 }
 
-/// 查询当前全部传输任务
+/// 查询当前全部传输任务（仅主窗口可调用）
 #[tauri::command]
-pub async fn list_transfers(state: State<'_, AppState>) -> AppResult<Vec<TransferTask>> {
+pub async fn list_transfers(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+) -> AppResult<Vec<TransferTask>> {
+    state.ensure_main_window(&window, "list_transfers")?;
     Ok(state.transfers.list().await)
 }
 
-/// 取消指定传输任务并立即通知前端刷新队列状态
+/// 取消指定传输任务并立即通知主窗口刷新队列状态（仅主窗口可调用）
 #[tauri::command]
 pub async fn cancel_transfer(
     app: AppHandle,
+    window: WebviewWindow,
     state: State<'_, AppState>,
     task_id: String,
 ) -> AppResult<()> {
+    state.ensure_main_window(&window, "cancel_transfer")?;
     if let Some(task) = state.transfers.cancel(&task_id).await? {
-        let _ = app.emit(TRANSFER_EVENT, task);
+        let _ = app.emit_to("main", TRANSFER_EVENT, task);
     }
     Ok(())
 }
 
-/// 清理已完成、失败或已取消的历史传输记录
+/// 清理已完成、失败或已取消的历史传输记录（仅主窗口可调用）
 #[tauri::command]
-pub async fn clear_finished_transfers(state: State<'_, AppState>) -> AppResult<()> {
+pub async fn clear_finished_transfers(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+) -> AppResult<()> {
+    state.ensure_main_window(&window, "clear_finished_transfers")?;
     state.transfers.clear_finished().await;
     Ok(())
 }
@@ -1380,19 +1477,29 @@ pub async fn clear_finished_transfers(state: State<'_, AppState>) -> AppResult<(
 // 交互式 SSH PTY 终端与远端服务器硬件监测
 // ============================================================================
 
-/// 采集当前 SFTP/SSH 会话远端服务器的硬件规格、资源占用与多磁盘挂载点
+/// 采集当前 SFTP/SSH 会话远端服务器的硬件规格、资源占用与多磁盘挂载点（按窗口会话归属授权）
 #[tauri::command]
 pub async fn remote_server_metrics(
+    window: WebviewWindow,
     state: State<'_, AppState>,
     session_id: String,
 ) -> AppResult<ServerMetrics> {
+    state
+        .ensure_window_session_access(&window, &session_id, "remote_server_metrics")
+        .await?;
     let fs = state.get_fs(&session_id).await?;
     fs.server_metrics().await
 }
 
-/// 采集当前本机操作系统的实时硬件规格、网卡流量与多磁盘信息（纯原生系统 API，零子进程）
+/// 采集当前本机操作系统的实时硬件规格、网卡流量与多磁盘信息（Windows/Linux 纯原生系统 API，零子进程；仅主窗口或 `"__local__"` 窗口可调用）
 #[tauri::command]
-pub async fn local_server_metrics(state: State<'_, AppState>) -> AppResult<ServerMetrics> {
+pub async fn local_server_metrics(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+) -> AppResult<ServerMetrics> {
+    state
+        .ensure_window_session_access(&window, "__local__", "local_server_metrics")
+        .await?;
     let collector = state.local_metrics.clone();
     tokio::task::spawn_blocking(move || collector.collect())
         .await
@@ -1521,9 +1628,16 @@ pub fn get_local_terminal_defaults() -> LocalTerminalDefaults {
     local_pty::get_local_terminal_defaults()
 }
 
-/// 读取本机真实 Shell 历史记录（Windows PSReadLine / Git Bash / Unix Zsh & Bash）
+/// 读取本机真实 Shell 历史记录（Windows PSReadLine / Git Bash / Unix Zsh & Bash；仅主窗口或已绑定 `"__local__"` 的本地终端窗口可调用）
 #[tauri::command]
-pub async fn local_shell_history(limit: Option<usize>) -> AppResult<Vec<String>> {
+pub async fn local_shell_history(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    limit: Option<usize>,
+) -> AppResult<Vec<String>> {
+    state
+        .ensure_window_session_access(&window, "__local__", "local_shell_history")
+        .await?;
     let max_items = limit.unwrap_or(400);
     tokio::task::spawn_blocking(move || local_pty::read_local_shell_history(max_items))
         .await
@@ -1545,7 +1659,7 @@ pub async fn remote_shell_history(
     fs.read_shell_history(limit.unwrap_or(400)).await
 }
 
-/// 打开本地原生交互终端（PowerShell / Git Bash / CMD / Unix Shell），严格走白名单与窗口归属隔离
+/// 打开本地原生交互终端（PowerShell / Git Bash / CMD / Unix Shell），严格走白名单与 `"__local__"` 窗口归属隔离
 #[tauri::command]
 pub async fn local_pty_open(
     app: AppHandle,
@@ -1556,12 +1670,11 @@ pub async fn local_pty_open(
     cols: u32,
     rows: u32,
 ) -> AppResult<String> {
+    state
+        .ensure_window_session_access(&window, "__local__", "local_pty_open")
+        .await?;
     let owner_window = window.label().to_string();
-    if owner_window != "main" && !owner_window.starts_with("term-") {
-        return Err(AppError::PermissionDenied(
-            "安全策略拒绝：未知窗口禁止打开本地终端".into(),
-        ));
-    }
+    state.ensure_pty_quota(&owner_window).await?;
 
     let profile_for_spawn = profile.clone();
     let cwd_for_spawn = cwd.clone();
@@ -1572,14 +1685,30 @@ pub async fn local_pty_open(
     .map_err(|e| AppError::Protocol(format!("启动本地终端任务异常: {}", e)))??;
 
     let terminal_id = Uuid::new_v4().to_string();
-    state.ptys.write().await.insert(
-        terminal_id.clone(),
-        ActivePty {
-            session_id: "__local__".to_string(),
-            owner_window: owner_window.clone(),
-            cmd_tx: handle.cmd_tx,
-        },
-    );
+    {
+        let mut guard = state.ptys.write().await;
+        if guard.len() >= MAX_PTYS_GLOBAL
+            || guard
+                .values()
+                .filter(|p| p.owner_window == owner_window)
+                .count()
+                >= MAX_PTYS_PER_WINDOW
+        {
+            drop(guard);
+            let _ = handle.cmd_tx.send(PtyCommand::Close).await;
+            return Err(AppError::SecurityPolicy(
+                "活跃终端数已达配额上限，请先关闭闲置终端后再新建".into(),
+            ));
+        }
+        guard.insert(
+            terminal_id.clone(),
+            ActivePty {
+                session_id: "__local__".to_string(),
+                owner_window: owner_window.clone(),
+                cmd_tx: handle.cmd_tx,
+            },
+        );
+    }
 
     state.audit.record(
         AuditSeverity::Info,
@@ -1640,19 +1769,36 @@ pub async fn ssh_pty_open(
     state
         .ensure_window_session_access(&window, &session_id, "ssh_pty_open")
         .await?;
+    let owner_window = window.label().to_string();
+    state.ensure_pty_quota(&owner_window).await?;
     let fs = state.get_fs(&session_id).await?;
     let mut handle = fs.open_pty(cols, rows).await?;
 
-    let owner_window = window.label().to_string();
     let terminal_id = Uuid::new_v4().to_string();
-    state.ptys.write().await.insert(
-        terminal_id.clone(),
-        ActivePty {
-            session_id,
-            owner_window: owner_window.clone(),
-            cmd_tx: handle.cmd_tx,
-        },
-    );
+    {
+        let mut guard = state.ptys.write().await;
+        if guard.len() >= MAX_PTYS_GLOBAL
+            || guard
+                .values()
+                .filter(|p| p.owner_window == owner_window)
+                .count()
+                >= MAX_PTYS_PER_WINDOW
+        {
+            drop(guard);
+            let _ = handle.cmd_tx.send(PtyCommand::Close).await;
+            return Err(AppError::SecurityPolicy(
+                "活跃终端数已达配额上限，请先关闭闲置终端后再新建".into(),
+            ));
+        }
+        guard.insert(
+            terminal_id.clone(),
+            ActivePty {
+                session_id,
+                owner_window: owner_window.clone(),
+                cmd_tx: handle.cmd_tx,
+            },
+        );
+    }
 
     let ptys_ref = state.ptys.clone();
     let tid = terminal_id.clone();
@@ -1944,15 +2090,37 @@ pub async fn clipboard_write_text(text: String) -> AppResult<()> {
     .map_err(|e| AppError::Protocol(format!("剪贴板写入任务异常: {}", e)))?
 }
 
-/// 将终端缓冲区日志或 asciinema 录制内容导出保存到本地（严格限制 `.log`/`.txt`/`.cast` 扩展名、非符号链接与 10 MB 上限）
+/// 将终端缓冲区日志或 asciinema 录制内容导出保存到本地（主窗口允许 `.log`/`.txt`/`.cast`，已注册独立终端窗口仅允许 `.log`/`.cast`，严禁符号链接与超过 10 MB）
 #[tauri::command]
-pub async fn save_text_file(file_path: String, content: String) -> AppResult<()> {
+pub async fn save_text_file(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    file_path: String,
+    content: String,
+) -> AppResult<()> {
+    let label = window.label();
+    let allowed_exts: &[&str] = if label == "main" {
+        &["log", "txt", "cast"]
+    } else if state.terminal_windows.read().await.contains_key(label) {
+        &["log", "cast"]
+    } else {
+        state.audit.record(
+            AuditSeverity::High,
+            AuditCategory::SecurityPolicy,
+            "ipc_window_denied",
+            label,
+            "拦截来自未授权窗口的 save_text_file 调用",
+        );
+        return Err(AppError::PermissionDenied(
+            "安全策略拒绝：当前窗口无权导出本地文件".into(),
+        ));
+    };
     if content.len() > MAX_TEXT_EXPORT_BYTES {
         return Err(AppError::SecurityPolicy(
             "导出日志超过 10 MB 大小上限，已被安全策略拦截".into(),
         ));
     }
-    validate_scoped_file_path(Path::new(&file_path), &["log", "txt", "cast"])?;
+    validate_scoped_file_path(Path::new(&file_path), allowed_exts)?;
     tokio::fs::write(&file_path, content).await?;
     Ok(())
 }
@@ -2043,6 +2211,154 @@ mod tests {
         assert!(state.ptys.read().await.contains_key("pty-main"));
         assert!(matches!(rx_term.try_recv(), Ok(PtyCommand::Close)));
         assert!(rx_main.try_recv().is_err());
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[tokio::test]
+    async fn test_window_session_access_blocks_remote_terminal_from_local_shell() {
+        let tmp = std::env::temp_dir().join(format!("xiaorui_ftp_iso_{}", Uuid::new_v4()));
+        let state = AppState::new(tmp.clone()).unwrap();
+
+        // 注册一个绑定远端会话的独立终端窗口，以及一个绑定本地终端的独立窗口
+        {
+            let mut tw = state.terminal_windows.write().await;
+            tw.insert("term-remote-1".into(), "sess-remote".into());
+            tw.insert("term-local-1".into(), "__local__".into());
+        }
+
+        // 1. 主窗口允许访问任意会话与本地终端
+        assert!(state
+            .check_window_session_access("main", "__local__", "local_pty_open")
+            .await
+            .is_ok());
+        assert!(state
+            .check_window_session_access("main", "sess-remote", "remote_list_dir")
+            .await
+            .is_ok());
+
+        // 2. 远端 SSH 独立终端窗口严禁越权拉起本机 Shell 或访问其他远端会话
+        assert!(matches!(
+            state
+                .check_window_session_access("term-remote-1", "__local__", "local_pty_open")
+                .await,
+            Err(AppError::PermissionDenied(_))
+        ));
+        assert!(matches!(
+            state
+                .check_window_session_access("term-remote-1", "sess-other", "remote_list_dir")
+                .await,
+            Err(AppError::PermissionDenied(_))
+        ));
+        // 允许访问其自身绑定的远端会话
+        assert!(state
+            .check_window_session_access("term-remote-1", "sess-remote", "ssh_pty_open")
+            .await
+            .is_ok());
+
+        // 3. 本地独立终端窗口仅允许访问 "__local__"，禁止访问远端会话
+        assert!(state
+            .check_window_session_access("term-local-1", "__local__", "local_pty_open")
+            .await
+            .is_ok());
+        assert!(matches!(
+            state
+                .check_window_session_access("term-local-1", "sess-remote", "remote_server_metrics")
+                .await,
+            Err(AppError::PermissionDenied(_))
+        ));
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[tokio::test]
+    async fn test_shutdown_all_closes_all_ptys_and_tunnels() {
+        let tmp = std::env::temp_dir().join(format!("xiaorui_ftp_shutdown_{}", Uuid::new_v4()));
+        let state = AppState::new(tmp.clone()).unwrap();
+
+        let (pty_tx, mut pty_rx) = tokio::sync::mpsc::channel::<PtyCommand>(4);
+        let (tun_tx, mut tun_rx) = tokio::sync::oneshot::channel::<()>();
+
+        state.ptys.write().await.insert(
+            "pty-1".into(),
+            ActivePty {
+                session_id: "__local__".into(),
+                owner_window: "main".into(),
+                cmd_tx: pty_tx,
+            },
+        );
+        state.tunnels.write().await.insert(
+            "tun-1".into(),
+            ActiveTunnel {
+                info: SshTunnelInfo {
+                    id: "tun-1".into(),
+                    session_id: "sess-1".into(),
+                    local_port: 15432,
+                    remote_host: "127.0.0.1".into(),
+                    remote_port: 5432,
+                    active_connections: 0,
+                    created_at: 0,
+                },
+                active_connections: Arc::new(std::sync::atomic::AtomicU32::new(0)),
+                shutdown_tx: Some(tun_tx),
+            },
+        );
+
+        state.shutdown_all().await;
+
+        assert!(state.ptys.read().await.is_empty());
+        assert!(state.tunnels.read().await.is_empty());
+        assert!(matches!(pty_rx.try_recv(), Ok(PtyCommand::Close)));
+        assert!(tun_rx.try_recv().is_ok());
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[tokio::test]
+    async fn test_ensure_pty_quota_enforces_per_window_and_global_limits() {
+        let tmp = std::env::temp_dir().join(format!("xiaorui_ftp_quota_{}", Uuid::new_v4()));
+        let state = AppState::new(tmp.clone()).unwrap();
+
+        {
+            let mut ptys = state.ptys.write().await;
+            for i in 0..MAX_PTYS_PER_WINDOW {
+                let (tx, _rx) = tokio::sync::mpsc::channel::<PtyCommand>(1);
+                ptys.insert(
+                    format!("main-{}", i),
+                    ActivePty {
+                        session_id: "__local__".into(),
+                        owner_window: "main".into(),
+                        cmd_tx: tx,
+                    },
+                );
+            }
+        }
+        // 单窗口达上限应被拒绝，但其他窗口仍可打开
+        assert!(matches!(
+            state.ensure_pty_quota("main").await,
+            Err(AppError::SecurityPolicy(_))
+        ));
+        assert!(state.ensure_pty_quota("term-other").await.is_ok());
+
+        // 填满全局上限后，任意窗口均应被拒绝
+        {
+            let mut ptys = state.ptys.write().await;
+            for i in 0..(MAX_PTYS_GLOBAL - MAX_PTYS_PER_WINDOW) {
+                let (tx, _rx) = tokio::sync::mpsc::channel::<PtyCommand>(1);
+                ptys.insert(
+                    format!("other-{}", i),
+                    ActivePty {
+                        session_id: "sess-1".into(),
+                        owner_window: "term-other".into(),
+                        cmd_tx: tx,
+                    },
+                );
+            }
+        }
+        assert!(matches!(
+            state.ensure_pty_quota("term-third").await,
+            Err(AppError::SecurityPolicy(_))
+        ));
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

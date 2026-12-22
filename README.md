@@ -2,7 +2,7 @@
 
 > 一款基于 **Rust + Tauri v2 + React 19 + TypeScript** 打造的现代、极简、跨平台 **x64** 文件传输与 SSH 终端工作台。
 
-**xiaorui_FTP** 专注「界面简单化、操作易用化、加密现代化、终端一体化」：无繁杂菜单栏、无外部 OpenSSL 运行库依赖，原生 64 位（`x86_64`）构架，安装包仅约 **3.7 MB**。开箱支持 **SFTP（含跳板机、本地 ssh-agent 与 TOFU 主机指纹校验）、FTPS/FTP、S3 兼容对象存储、WebDAV** 等主流远程访问方式，并内置 **Xshell 风格多标签/独立窗口 SSH 交互终端**、**远端服务器硬件监控与多磁盘切换**、**关闭最小化到系统托盘**及**文件夹拖拽递归传输**。
+**xiaorui_FTP** 专注「界面简单化、操作易用化、加密现代化、终端一体化」：无繁杂菜单栏、无外部 OpenSSL 运行库依赖，原生 64 位（`x86_64`）构架，Windows x64 NSIS 安装包仅约 **3.95 MB**（MSI 约 5.46 MB）。开箱支持 **SFTP（含跳板机、本地 ssh-agent 与 TOFU 主机指纹校验）、FTPS/FTP、S3 兼容对象存储、WebDAV** 等主流远程访问方式，并内置 **Xshell 风格多标签/独立窗口 SSH 交互终端**、**零子进程本机与远端硬件监控与多磁盘切换**、**关闭最小化到系统托盘**及**文件夹拖拽递归传输**。
 
 ---
 
@@ -179,7 +179,7 @@ npm run tauri:dev
 npm test
 npm run build
 
-# 4. 运行 Rust 格式检查、Clippy 零警告门禁与全部单元测试（22 项）
+# 4. 运行 Rust 格式检查、Clippy 零警告门禁与全部单元测试（36 项）
 cd src-tauri
 cargo fmt -- --check
 cargo clippy --target x86_64-pc-windows-msvc --all-targets -- -D warnings

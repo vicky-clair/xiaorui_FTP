@@ -6,7 +6,7 @@
 
 ## 1. 产品定位与设计原则
 
-1. **全平台原生 x64 构架**：基于 Rust + Tauri v2，面向 `x86_64-pc-windows-msvc`、`x86_64-apple-darwin`、`x86_64-unknown-linux-gnu` 原生编译打包，Windows x64 NSIS 安装包约 **3.7 MB**，运行时内存远低于 Electron 客户端。
+1. **全平台原生 x64 构架**：基于 Rust + Tauri v2，面向 `x86_64-pc-windows-msvc`、`x86_64-apple-darwin`、`x86_64-unknown-linux-gnu` 原生编译打包，Windows x64 NSIS 安装包约 **3.95 MB**（MSI 约 5.46 MB），运行时内存远低于 Electron 客户端。
 2. **纯 Rust 现代密码学栈**：零外部 C/OpenSSL 依赖，传输层全面采用 `rustls`（TLS 1.2/1.3）与 `russh`（Curve25519 / Ed25519 / RSA-SHA2-256 / AES-GCM / ChaCha20-Poly1305），保证跨平台一致行为与可复现构建。
 3. **现代桌面交互与零崩溃韧性**：
    - 双行防挤压文件面板工具栏（独立全宽路径面包屑、带容量进度条的自定义磁盘切换浮层、列头排序、语义图标、右键上下文菜单）；
@@ -150,7 +150,9 @@ xiaorui_FTP/
 - **`sites.json`**：站点元数据（不含明文密码），原子写入并向后兼容缺省新字段的旧版文件；
 - **`known_hosts.json`**：SSH 主机 SHA-256 指纹（TOFU），独立文件原子写入；
 - **`settings.json`**：轻量界面偏好（如 `minimizeToTray`，默认 `true`），由 `AppState` 内 `AtomicBool` 缓存供 `WindowEvent::CloseRequested` 无锁读取。
-- **内存清零与 CSP**：`SiteSecrets` 实现 `Drop` 通过 `zeroize` 清零内存；`tauri.conf.json` 启用严格 CSP；`capabilities/default.json` 仅授权 `["main", "term-*"]` 窗口。
+- **内存清零与 CSP**：`SiteSecrets` / `SiteInput` / `S3Client` / `WebDavClient` 实现 `Drop` 通过 `zeroize` 清零内存；`tauri.conf.json` 启用严格 CSP；双窗口分别由 `capabilities/default.json`（仅 `["main"]`）与 `capabilities/terminal.json`（仅 `["term-*"]`）最小权限隔离。
+
+> 完整目录树、全部 **62 个 Tauri IPC 命令契约**与最新架构决策（`ADR-001`~`ADR-003`）请参见单一事实源：[docs/SITEMAP.md](./SITEMAP.md)、[docs/architecture/system-architecture.md](./architecture/system-architecture.md) 与 [docs/architecture/ipc-and-protocol-contract.md](./architecture/ipc-and-protocol-contract.md)。
 
 ---
 
@@ -174,7 +176,7 @@ xiaorui_FTP/
    - 前端：`npx tsc --noEmit`、`npm test`（Vitest 安全单测）、`npm audit --omit=dev --audit-level=high` 与 `npm run build`；
    - 后端：`cargo fmt -- --check`、`cargo clippy --all-targets -- -D warnings`；
    - 安全扫描工作流：[.github/workflows/security-scan.yml](../.github/workflows/security-scan.yml) 集成 RustSec `cargo-audit`、`cargo-deny`、Gitleaks、CodeQL 与 CycloneDX SBOM。
-2. **自动化测试覆盖（22 项 Rust 单测 + 6 项前端 Vitest 单测）**：
+2. **自动化测试覆盖（36 项 Rust 单测 + 18 项前端 Vitest 单测）**：
    - 路径控制字符/CRLF 注入、Windows 保留设备名/盘符穿越、`.part` 原子提交与危险本地删除拦截（`security.rs`）；
    - SSH 主机指纹未知拒绝、显式信任、防静默覆盖、变更阻断与损坏 Fail Secure（`known_hosts.rs`）；
    - 本地安全审计日志写入、防换行注入脱敏与倒序查询（`audit.rs`）；

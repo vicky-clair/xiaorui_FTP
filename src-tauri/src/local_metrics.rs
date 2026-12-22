@@ -25,12 +25,16 @@ struct CpuTimesSample {
     kernel_active: u64,
 }
 
+/// 连续采集防抖缓存有效期（防止手动刷新与 6s 定时器并发竞态导致网速归零抖动）
+const COLLECT_CACHE_TTL: Duration = Duration::from_millis(500);
+
 /// 内部增量采样缓存状态
 #[derive(Debug, Default)]
 struct CollectorState {
     last_cpu: Option<CpuTimesSample>,
     last_net: HashMap<u64, (u64, u64)>,
     last_net_at: Option<Instant>,
+    last_snapshot: Option<(Instant, ServerMetrics)>,
 }
 
 /// 线程安全的本机系统监控采集器（随 `AppState` 全局托管）
@@ -98,22 +102,29 @@ impl LocalMetricsCollector {
         Self::default()
     }
 
-    /// 采集当前本机硬件规格、内存、磁盘与网络实时快照
+    /// 采集当前本机硬件规格、内存、磁盘与网络实时快照（串行化 + 500ms 短缓存消除并发竞态）
     pub fn collect(&self) -> AppResult<ServerMetrics> {
-        #[cfg(target_os = "windows")]
-        {
-            self.collect_windows()
+        let mut guard = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some((ts, ref cached)) = guard.last_snapshot {
+            if ts.elapsed() < COLLECT_CACHE_TTL {
+                return Ok(cached.clone());
+            }
         }
+
+        #[cfg(target_os = "windows")]
+        let metrics = Self::collect_windows(&mut guard)?;
 
         #[cfg(target_os = "linux")]
-        {
-            self.collect_linux()
-        }
+        let metrics = Self::collect_linux(&mut guard)?;
 
         #[cfg(not(any(target_os = "windows", target_os = "linux")))]
-        {
-            self.collect_unix_fallback()
-        }
+        let metrics = self.collect_unix_fallback()?;
+
+        guard.last_snapshot = Some((Instant::now(), metrics.clone()));
+        Ok(metrics)
     }
 }
 
@@ -396,17 +407,18 @@ mod win_impl {
         disks
     }
 
-    /// 从 `SOCKADDR` 提取非回环、非 APIPA 的有效 IPv4 地址
+    /// 从 `SOCKADDR` 提取非回环、非 APIPA 的有效 IPv4 地址（使用 `read_unaligned` 规避指针强转对齐 UB）
     unsafe fn extract_ipv4(
         sockaddr: *const windows_sys::Win32::Networking::WinSock::SOCKADDR,
     ) -> Option<String> {
         if sockaddr.is_null() {
             return None;
         }
-        if (*sockaddr).sa_family != AF_INET {
+        let family = std::ptr::addr_of!((*sockaddr).sa_family).read_unaligned();
+        if family != AF_INET {
             return None;
         }
-        let sin = &*(sockaddr as *const SOCKADDR_IN);
+        let sin = std::ptr::read_unaligned(sockaddr as *const SOCKADDR_IN);
         let octets = sin.sin_addr.S_un.S_addr.to_ne_bytes();
         let ip = Ipv4Addr::from(octets);
         if ip.is_loopback() || ip.is_unspecified() || (octets[0] == 169 && octets[1] == 254) {
@@ -427,11 +439,13 @@ mod win_impl {
             | GAA_FLAG_SKIP_ANYCAST
             | GAA_FLAG_SKIP_MULTICAST
             | GAA_FLAG_SKIP_DNS_SERVER;
-        let mut buf_len: u32 = 16 * 1024;
-        let mut buf = vec![0u8; buf_len as usize];
+        // 使用 `Vec<u64>` 保证 8 字节自然对齐，满足 x64 下 `IP_ADAPTER_ADDRESSES_LH` 的对齐要求
+        let mut buf: Vec<u64> = vec![0u64; (16 * 1024usize).div_ceil(8)];
+        let mut buf_len: u32 = (buf.len() * std::mem::size_of::<u64>()) as u32;
 
+        let mut ok = false;
         for _ in 0..3 {
-            // SAFETY: `buf` 长度与 `buf_len` 严格匹配。
+            // SAFETY: `buf` 8 字节对齐且字节容量与 `buf_len` 严格匹配。
             let ret = unsafe {
                 GetAdaptersAddresses(
                     AF_UNSPEC as u32,
@@ -442,12 +456,17 @@ mod win_impl {
                 )
             };
             if ret == NO_ERROR {
+                ok = true;
                 break;
             }
             if ret == ERROR_BUFFER_OVERFLOW && buf_len > 0 && buf_len <= 4 * 1024 * 1024 {
-                buf.resize(buf_len as usize, 0);
+                buf.resize((buf_len as usize).div_ceil(8), 0);
+                buf_len = (buf.len() * std::mem::size_of::<u64>()) as u32;
                 continue;
             }
+            return (Vec::new(), None);
+        }
+        if !ok {
             return (Vec::new(), None);
         }
 
@@ -535,10 +554,10 @@ mod win_impl {
     }
 
     impl LocalMetricsCollector {
-        pub(super) fn collect_windows(&self) -> AppResult<ServerMetrics> {
+        pub(super) fn collect_windows(state: &mut CollectorState) -> AppResult<ServerMetrics> {
             // CPU 采样：首次冷启动时短暂间隔 120ms 建立有效基线，后续轮询完全无阻塞
             let (cpu_usage_pct, cpu_user_pct, cpu_sys_pct) = {
-                let prev = self.state.lock().ok().and_then(|g| g.last_cpu);
+                let prev = state.last_cpu;
                 let (first, second) = match prev {
                     Some(p) => (Some(p), sample_cpu_times()),
                     None => {
@@ -549,8 +568,8 @@ mod win_impl {
                         (s1, sample_cpu_times())
                     }
                 };
-                if let (Some(curr), Ok(mut g)) = (second, self.state.lock()) {
-                    g.last_cpu = Some(curr);
+                if let Some(curr) = second {
+                    state.last_cpu = Some(curr);
                 }
                 match (first, second) {
                     (Some(p), Some(c)) => match compute_cpu_percentages(p, c) {
@@ -581,18 +600,11 @@ mod win_impl {
             let octets = sample_if_octets();
             let now = Instant::now();
 
-            let (prev_net, elapsed) = {
-                if let Ok(mut g) = self.state.lock() {
-                    let prev_map = std::mem::replace(&mut g.last_net, octets.clone());
-                    let dt = g
-                        .last_net_at
-                        .replace(now)
-                        .map(|t| now.saturating_duration_since(t));
-                    (prev_map, dt)
-                } else {
-                    (HashMap::new(), None)
-                }
-            };
+            let prev_net = std::mem::replace(&mut state.last_net, octets.clone());
+            let elapsed = state
+                .last_net_at
+                .replace(now)
+                .map(|t| now.saturating_duration_since(t));
 
             let mut net_interfaces = Vec::with_capacity(adapters.len());
             for adapter in adapters {
@@ -843,9 +855,9 @@ mod linux_impl {
     }
 
     impl LocalMetricsCollector {
-        pub(super) fn collect_linux(&self) -> AppResult<ServerMetrics> {
+        pub(super) fn collect_linux(state: &mut CollectorState) -> AppResult<ServerMetrics> {
             let (cpu_usage_pct, cpu_user_pct, cpu_sys_pct) = {
-                let prev = self.state.lock().ok().and_then(|g| g.last_cpu);
+                let prev = state.last_cpu;
                 let (first, second) = match prev {
                     Some(p) => (Some(p), sample_linux_cpu()),
                     None => {
@@ -856,8 +868,8 @@ mod linux_impl {
                         (s1, sample_linux_cpu())
                     }
                 };
-                if let (Some(curr), Ok(mut g)) = (second, self.state.lock()) {
-                    g.last_cpu = Some(curr);
+                if let Some(curr) = second {
+                    state.last_cpu = Some(curr);
                 }
                 match (first, second) {
                     (Some(p), Some(c)) => match compute_cpu_percentages(p, c) {
@@ -920,16 +932,11 @@ mod linux_impl {
             }
 
             let now = Instant::now();
-            let (prev_net, elapsed) = if let Ok(mut g) = self.state.lock() {
-                let prev = std::mem::replace(&mut g.last_net, curr_net.clone());
-                let dt = g
-                    .last_net_at
-                    .replace(now)
-                    .map(|t| now.saturating_duration_since(t));
-                (prev, dt)
-            } else {
-                (HashMap::new(), None)
-            };
+            let prev_net = std::mem::replace(&mut state.last_net, curr_net.clone());
+            let elapsed = state
+                .last_net_at
+                .replace(now)
+                .map(|t| now.saturating_duration_since(t));
 
             let net_interfaces: Vec<NetInterface> = if_names
                 .into_iter()
@@ -1093,10 +1100,20 @@ mod tests {
                 .any(|d| d.mount_path.starts_with('/') && d.mount_path.ends_with(":/")));
         }
 
-        // 第二次增量采样应无阻塞且 CPU 占比落在合法区间
-        let m2 = collector.collect().expect("二次本机增量采集应成功");
-        if let Some(pct) = m2.cpu_usage_pct {
-            assert!((0.0..=100.0).contains(&pct));
+        // 第二次在 500ms TTL 缓存内并发采集应无竞态且返回一致快照
+        let collector_arc = std::sync::Arc::new(collector);
+        let handles: Vec<_> = (0..4)
+            .map(|_| {
+                let c = collector_arc.clone();
+                std::thread::spawn(move || c.collect().expect("并发采集应成功"))
+            })
+            .collect();
+        for h in handles {
+            let m2 = h.join().expect("采集线程不应 panic");
+            assert_eq!(m2.timestamp, m1.timestamp);
+            if let Some(pct) = m2.cpu_usage_pct {
+                assert!((0.0..=100.0).contains(&pct));
+            }
         }
     }
 }

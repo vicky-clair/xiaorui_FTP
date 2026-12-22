@@ -202,6 +202,11 @@ export default function App() {
   }, [theme]);
 
   const activeSession = sessions.find((s) => s.sessionId === activeSessionId) ?? null;
+  activeSessionIdRef.current = activeSessionId;
+  const activeSupportsShellRef = useRef<boolean>(Boolean(activeSession?.supportsShell));
+  activeSupportsShellRef.current = Boolean(activeSession?.supportsShell);
+  const localListSeqRef = useRef(0);
+  const remoteListSeqRef = useRef(0);
 
   // 远端 SFTP/SSH 实时硬件、温度、网卡流量与 CPU 趋势采集（面板开启时每 5 秒刷新，关闭时 15 秒轻量刷新）
   const fetchRemoteMetricsNow = useCallback(async (sid: string) => {
@@ -209,6 +214,8 @@ export default function App() {
     const t0 = performance.now();
     try {
       const m = await api.remoteServerMetrics(sid);
+      // 切标签竞态防护：await 返回后复核当前活跃会话 ID，避免旧主机指标覆盖新标签
+      if (activeSessionIdRef.current !== sid) return;
       const elapsed = Math.round(performance.now() - t0);
       setRemoteRttMs(Math.max(1, elapsed - 350));
       setServerMetrics(m);
@@ -222,7 +229,9 @@ export default function App() {
     } catch {
       // 受限 SFTP-only 账号不支持 exec 通道时静默忽略，不影响文件浏览
     } finally {
-      setMetricsLoading(false);
+      if (activeSessionIdRef.current === sid) {
+        setMetricsLoading(false);
+      }
     }
   }, []);
 
@@ -231,6 +240,7 @@ export default function App() {
     setRemoteRttMs(null);
     if (!activeSession?.supportsShell) {
       setServerMetrics(null);
+      setMetricsLoading(false);
       return;
     }
     let cancelled = false;
@@ -265,7 +275,9 @@ export default function App() {
     } catch {
       // 忽略本机偶发采集失败
     } finally {
-      setMetricsLoading(false);
+      if (!activeSupportsShellRef.current) {
+        setMetricsLoading(false);
+      }
     }
   }, []);
 
@@ -382,15 +394,21 @@ export default function App() {
 
   const loadLocalDir = useCallback(
     async (path: string) => {
+      const seq = ++localListSeqRef.current;
       setLocalLoading(true);
       try {
         const list = await api.localListDir(path);
+        if (localListSeqRef.current !== seq) return;
         setLocalPath(path);
         setLocalEntries(list);
       } catch (err) {
-        pushToast(String(err), "error");
+        if (localListSeqRef.current === seq) {
+          pushToast(String(err), "error");
+        }
       } finally {
-        setLocalLoading(false);
+        if (localListSeqRef.current === seq) {
+          setLocalLoading(false);
+        }
       }
     },
     [pushToast]
@@ -398,18 +416,26 @@ export default function App() {
 
   const loadRemoteDir = useCallback(
     async (sessionId: string, path: string) => {
+      const seq = ++remoteListSeqRef.current;
       setRemoteLoading(true);
       try {
         const list = await api.remoteListDir(sessionId, path);
-        setRemotePath(path);
-        setRemoteEntries(list);
         setSessions((prev) =>
           prev.map((s) => (s.sessionId === sessionId ? { ...s, currentPath: path } : s))
         );
+        if (activeSessionIdRef.current !== sessionId || remoteListSeqRef.current !== seq) {
+          return;
+        }
+        setRemotePath(path);
+        setRemoteEntries(list);
       } catch (err) {
-        pushToast(String(err), "error");
+        if (activeSessionIdRef.current === sessionId && remoteListSeqRef.current === seq) {
+          pushToast(String(err), "error");
+        }
       } finally {
-        setRemoteLoading(false);
+        if (activeSessionIdRef.current === sessionId && remoteListSeqRef.current === seq) {
+          setRemoteLoading(false);
+        }
       }
     },
     [pushToast]
@@ -417,6 +443,7 @@ export default function App() {
 
   // 启动初始化：并行加载站点列表、本地盘符、主目录、历史传输记录与托盘偏好，并订阅传输进度事件
   useEffect(() => {
+    let disposed = false;
     let unlisten: (() => void) | undefined;
 
     (async () => {
@@ -428,16 +455,19 @@ export default function App() {
           api.listTransfers(),
           api.getAppSettings().catch(() => ({ minimizeToTray: true })),
         ]);
+        if (disposed) return;
         setSites(siteList);
         setLocalRoots(roots);
         setTransfers(existingTransfers);
         setMinimizeToTray(appSettings.minimizeToTray);
         await loadLocalDir(home);
       } catch (err) {
-        pushToast(`初始化失败: ${String(err)}`, "error");
+        if (!disposed) {
+          pushToast(`初始化失败: ${String(err)}`, "error");
+        }
       }
 
-      unlisten = await api.onTransferUpdate((task) => {
+      const fn = await api.onTransferUpdate((task) => {
         setTransfers((prev) => {
           const idx = prev.findIndex((t) => t.id === task.id);
           if (idx >= 0) {
@@ -455,19 +485,26 @@ export default function App() {
           }
         }
       });
+      if (disposed) {
+        fn();
+      } else {
+        unlisten = fn;
+      }
     })();
 
     return () => {
+      disposed = true;
       if (unlisten) unlisten();
     };
   }, [loadLocalDir, loadRemoteDir, pushToast]);
 
   // 监听操作系统文件资源管理器 / Finder 原生拖放事件，支持文件与文件夹递归上传
   useEffect(() => {
+    let disposed = false;
     let unlistenDrop: (() => void) | undefined;
     (async () => {
       try {
-        unlistenDrop = await getCurrentWebview().onDragDropEvent(async (event) => {
+        const fn = await getCurrentWebview().onDragDropEvent(async (event) => {
           const payload = event.payload;
           if (payload.type === "enter" || payload.type === "over") {
             if (activeSessionIdRef.current) {
@@ -498,15 +535,21 @@ export default function App() {
             }
           }
         });
+        if (disposed) {
+          fn();
+        } else {
+          unlistenDrop = fn;
+        }
       } catch {
         // 非 Tauri 浏览器预览模式下忽略原生拖放注册
       }
     })();
 
     return () => {
+      disposed = true;
       if (unlistenDrop) unlistenDrop();
     };
-  }, [pushToast]);
+  }, [loadRemoteDir, pushToast]);
 
   const activateSession = useCallback(
     async (sess: SessionInfo) => {
@@ -619,21 +662,19 @@ export default function App() {
     } catch (err) {
       pushToast(String(err), "error");
     }
-    setSessions((prev) => {
-      const next = prev.filter((s) => s.sessionId !== sessionId);
-      if (activeSessionId === sessionId) {
-        const fallback = next[0] ?? null;
-        setActiveSessionId(fallback ? fallback.sessionId : null);
-        if (fallback) {
-          if (!fallback.supportsShell) setTerminalOpen(false);
-          void loadRemoteDir(fallback.sessionId, fallback.currentPath);
-        } else {
-          setRemoteEntries([]);
-          setTerminalOpen(false);
-        }
+    const next = sessions.filter((s) => s.sessionId !== sessionId);
+    setSessions(next);
+    if (activeSessionIdRef.current === sessionId) {
+      const fallback = next[0] ?? null;
+      setActiveSessionId(fallback ? fallback.sessionId : null);
+      if (fallback) {
+        if (!fallback.supportsShell) setTerminalOpen(false);
+        void loadRemoteDir(fallback.sessionId, fallback.currentPath);
+      } else {
+        setRemoteEntries([]);
+        setTerminalOpen(false);
       }
-      return next;
-    });
+    }
   };
 
   // 站点配置本地 JSON 文件备份导出与导入
@@ -844,16 +885,17 @@ export default function App() {
       defaultValue: defaultOctal,
       confirmLabel: "应用",
     });
-    if (!input?.trim()) return;
-    const parsed = parseInt(input.trim(), 8);
-    if (Number.isNaN(parsed)) {
-      pushToast("请输入有效的八进制权限值（如 755）", "error");
+    const trimmed = input?.trim() ?? "";
+    if (!trimmed) return;
+    if (!/^[0-7]{3,4}$/.test(trimmed)) {
+      pushToast("请输入有效的 3~4 位八进制权限值（如 755 或 0644）", "error");
       return;
     }
+    const parsed = parseInt(trimmed, 8);
     try {
       await api.remoteChmod(activeSession.sessionId, entry.path, parsed);
       await loadRemoteDir(activeSession.sessionId, remotePath);
-      pushToast(`已更新权限为 ${input.trim()}`, "success");
+      pushToast(`已更新权限为 ${trimmed}`, "success");
     } catch (err) {
       pushToast(String(err), "error");
     }

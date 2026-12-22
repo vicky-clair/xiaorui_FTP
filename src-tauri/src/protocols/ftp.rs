@@ -125,14 +125,15 @@ impl FtpClient {
         } else {
             username.to_string()
         };
-        let mut pass = password
-            .unwrap_or("anonymous@xiaorui-ftp.local")
-            .to_string();
+        let pass = zeroize::Zeroizing::new(
+            password
+                .unwrap_or("anonymous@xiaorui-ftp.local")
+                .to_string(),
+        );
 
         let stream = tokio::time::timeout(
             Duration::from_secs(20),
             tokio::task::spawn_blocking(move || -> AppResult<RustlsFtpStream> {
-                use zeroize::Zeroize;
                 let addr = format!("{}:{}", host, port);
                 let mut ftp = match protocol {
                     Protocol::FtpsImplicit => {
@@ -155,11 +156,12 @@ impl FtpClient {
                     })?,
                 };
 
-                let login_res = ftp
-                    .login(&user, &pass)
-                    .map_err(|e| AppError::Auth(format!("FTP 登录失败: {}", e)));
-                pass.zeroize();
-                login_res?;
+                let io_timeout = Some(Duration::from_secs(30));
+                let _ = ftp.get_ref().set_read_timeout(io_timeout);
+                let _ = ftp.get_ref().set_write_timeout(io_timeout);
+
+                ftp.login(user.as_str(), pass.as_str())
+                    .map_err(|e| AppError::Auth(format!("FTP 登录失败: {}", e)))?;
                 // 强制二进制传输模式，避免文本换行符被服务端篡改
                 let _ = ftp.transfer_type(FileType::Binary);
                 ftp.set_mode(Mode::ExtendedPassive);
@@ -200,40 +202,7 @@ impl RemoteFs for FtpClient {
                 }
             };
 
-            let mut entries = Vec::new();
-            for line in lines {
-                if let Ok(parsed) = FtpListFile::from_str(&line) {
-                    let name = parsed.name().to_string();
-                    if name == "." || name == ".." || name.is_empty() {
-                        continue;
-                    }
-                    let is_dir = parsed.is_directory();
-                    let is_symlink = parsed.is_symlink();
-                    let modified = parsed
-                        .modified()
-                        .duration_since(UNIX_EPOCH)
-                        .ok()
-                        .map(|d| d.as_secs() as i64);
-
-                    entries.push(FileEntry {
-                        path: join_remote_path(&norm, &name),
-                        name,
-                        is_dir,
-                        size: if is_dir { 0 } else { parsed.size() as u64 },
-                        modified,
-                        permissions: None,
-                        mode: None,
-                        is_symlink,
-                    });
-                }
-            }
-
-            entries.sort_by(|a, b| {
-                b.is_dir
-                    .cmp(&a.is_dir)
-                    .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
-            });
-            Ok(entries)
+            Ok(parse_ftp_list_entries(&norm, &lines))
         })
         .await
         .map_err(|e| AppError::Protocol(format!("FTP 列举任务异常: {}", e)))?
@@ -293,20 +262,13 @@ impl RemoteFs for FtpClient {
                         })?
                     }
                 };
-                for line in lines {
-                    if let Ok(parsed) = FtpListFile::from_str(&line) {
-                        let name = parsed.name().to_string();
-                        if name == "." || name == ".." || name.is_empty() {
-                            continue;
-                        }
-                        let child_path = join_remote_path(&dir, &name);
-                        if parsed.is_directory() && !parsed.is_symlink() {
-                            to_visit.push(child_path);
-                        } else {
-                            ftp.rm(&child_path).map_err(|e| {
-                                AppError::Protocol(format!("删除文件 '{}' 失败: {}", child_path, e))
-                            })?;
-                        }
+                for entry in parse_ftp_list_entries(&dir, &lines) {
+                    if entry.is_dir && !entry.is_symlink {
+                        to_visit.push(entry.path);
+                    } else {
+                        ftp.rm(&entry.path).map_err(|e| {
+                            AppError::Protocol(format!("删除文件 '{}' 失败: {}", entry.path, e))
+                        })?;
                     }
                 }
             }
@@ -366,17 +328,35 @@ impl RemoteFs for FtpClient {
             let mut ftp = stream
                 .lock()
                 .map_err(|_| AppError::Protocol("锁损坏".into()))?;
-            let cursor = ftp
-                .retr_as_buffer(&norm)
-                .map_err(|e| AppError::Protocol(format!("读取远程文件失败: {}", e)))?;
-            let data = cursor.into_inner();
-            if data.len() > max_bytes {
-                return Err(AppError::InvalidInput(format!(
-                    "文件超过在线编辑限制 ({} KB)",
-                    max_bytes / 1024
-                )));
+            if let Ok(sz) = ftp.size(&norm) {
+                if sz > max_bytes {
+                    return Err(AppError::InvalidInput(format!(
+                        "文件超过在线编辑限制 ({} KB)",
+                        max_bytes / 1024
+                    )));
+                }
             }
-            Ok(data)
+            let mut data_stream = ftp
+                .retr_as_stream(&norm)
+                .map_err(|e| AppError::Protocol(format!("读取远程文件失败: {}", e)))?;
+            match read_bounded_stream(&mut data_stream, max_bytes) {
+                Ok(bytes) => {
+                    ftp.finalize_retr_stream(data_stream)
+                        .map_err(|e| AppError::Protocol(format!("结束远程文件读取失败: {}", e)))?;
+                    Ok(bytes)
+                }
+                Err(ReadBoundedError::TooLarge) => {
+                    let _ = ftp.abort(data_stream);
+                    Err(AppError::InvalidInput(format!(
+                        "文件超过在线编辑限制 ({} KB)",
+                        max_bytes / 1024
+                    )))
+                }
+                Err(ReadBoundedError::Io(e)) => {
+                    let _ = ftp.abort(data_stream);
+                    Err(AppError::Protocol(format!("读取远程文件失败: {}", e)))
+                }
+            }
         })
         .await
         .map_err(|e| AppError::Protocol(e.to_string()))?
@@ -527,5 +507,126 @@ impl<R: Read> Read for ProgressReader<R> {
             (self.progress)(self.transferred, self.total.max(self.transferred));
         }
         Ok(n)
+    }
+}
+
+/// 受限流式读取错误类型（区分超过大小上限与底层 IO 异常）
+enum ReadBoundedError {
+    TooLarge,
+    Io(std::io::Error),
+}
+
+/// 按 `max_bytes` 上限分块流式读取远程数据流，一旦超限立即中止，杜绝恶意大文件触发 OOM
+fn read_bounded_stream<R: Read + ?Sized>(
+    reader: &mut R,
+    max_bytes: usize,
+) -> Result<Vec<u8>, ReadBoundedError> {
+    let mut out = Vec::with_capacity(max_bytes.min(64 * 1024));
+    let mut chunk = [0u8; 16 * 1024];
+    loop {
+        let n = reader.read(&mut chunk).map_err(ReadBoundedError::Io)?;
+        if n == 0 {
+            break;
+        }
+        if out.len().saturating_add(n) > max_bytes {
+            return Err(ReadBoundedError::TooLarge);
+        }
+        out.extend_from_slice(&chunk[..n]);
+    }
+    Ok(out)
+}
+
+/// 解析 FTP `LIST` 返回行（兼容 Unix 与 DOS 格式），过滤 `.`/`..`/含路径分隔或控制字符的恶意条目并按目录优先排序
+fn parse_ftp_list_entries(base_dir: &str, lines: &[String]) -> Vec<FileEntry> {
+    let mut entries = Vec::new();
+    for line in lines {
+        if let Ok(parsed) = FtpListFile::from_str(line) {
+            let name = parsed.name().to_string();
+            if name == "."
+                || name == ".."
+                || name.is_empty()
+                || name.contains('/')
+                || name.contains('\\')
+                || validate_remote_path_no_control(&name).is_err()
+            {
+                continue;
+            }
+            let is_dir = parsed.is_directory();
+            let is_symlink = parsed.is_symlink();
+            let modified = parsed
+                .modified()
+                .duration_since(UNIX_EPOCH)
+                .ok()
+                .map(|d| d.as_secs() as i64);
+
+            entries.push(FileEntry {
+                path: join_remote_path(base_dir, &name),
+                name,
+                is_dir,
+                size: if is_dir { 0 } else { parsed.size() as u64 },
+                modified,
+                permissions: None,
+                mode: None,
+                is_symlink,
+            });
+        }
+    }
+
+    entries.sort_by(|a, b| {
+        b.is_dir
+            .cmp(&a.is_dir)
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+    entries
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_read_bounded_stream_accepts_within_limit_and_aborts_on_overflow() {
+        let mut exact = Cursor::new(vec![b'a'; 128]);
+        let res = read_bounded_stream(&mut exact, 128);
+        assert!(matches!(res, Ok(ref v) if v.len() == 128));
+
+        // 模拟超限大流：在读满超过 max_bytes 的首块后应立即返回 TooLarge 而非读完整个流
+        let mut oversized = Cursor::new(vec![b'x'; 64 * 1024]);
+        let err = read_bounded_stream(&mut oversized, 1024);
+        assert!(matches!(err, Err(ReadBoundedError::TooLarge)));
+        assert!(oversized.position() <= 16 * 1024);
+    }
+
+    #[test]
+    fn test_parse_ftp_list_entries_unix_dos_symlink_and_filters_unsafe_names() {
+        let lines = vec![
+            "drwxr-xr-x 2 root root 4096 Jan 01 12:00 .".to_string(),
+            "drwxr-xr-x 2 root root 4096 Jan 01 12:00 ..".to_string(),
+            "-rw-r--r-- 1 user group 2048 Jan 02 10:30 report.txt".to_string(),
+            "drwxr-xr-x 2 user group 4096 Jan 02 10:30 logs".to_string(),
+            "lrwxrwxrwx 1 user group 11 Jan 02 10:30 current -> /var/release".to_string(),
+            "01-15-26  09:20AM       <DIR>          Archive".to_string(),
+            "-rw-r--r-- 1 user group 128 Jan 02 10:30 ../evil.sh".to_string(),
+            "not a valid ftp list line".to_string(),
+        ];
+
+        let entries = parse_ftp_list_entries("/pub", &lines);
+        // 应过滤 `.`、`..`、恶意 `../evil.sh` 与无效行，保留 4 项，且目录优先按小写名称排序
+        assert_eq!(entries.len(), 4);
+        assert_eq!(entries[0].name, "Archive");
+        assert!(entries[0].is_dir);
+        assert_eq!(entries[0].size, 0);
+        assert_eq!(entries[0].path, "/pub/Archive");
+
+        assert_eq!(entries[1].name, "logs");
+        assert!(entries[1].is_dir);
+
+        let sym = entries.iter().find(|e| e.name == "current").unwrap();
+        assert!(sym.is_symlink);
+
+        let file = entries.iter().find(|e| e.name == "report.txt").unwrap();
+        assert!(!file.is_dir);
+        assert_eq!(file.size, 2048);
+        assert_eq!(file.path, "/pub/report.txt");
     }
 }

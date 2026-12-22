@@ -17,8 +17,8 @@ export default defineConfig(async () => ({
       output: {
         manualChunks: {
           "react-vendor": ["react", "react-dom"],
-          xterm: [
-            "@xterm/xterm",
+          "xterm-core": ["@xterm/xterm"],
+          "xterm-addons": [
             "@xterm/addon-fit",
             "@xterm/addon-search",
             "@xterm/addon-unicode11",

@@ -3,8 +3,8 @@
     xiaorui_FTP Windows x64 一键测试与 Release 正式安装包构建脚本
 .DESCRIPTION
     依次执行：
-    1. Rust 静态检查（Clippy）与单元测试
-    2. TypeScript 类型检查与 Vite 前端生产构建
+    1. Rust 格式检查（cargo fmt）、静态检查（Clippy）与单元测试
+    2. TypeScript 类型检查、Vitest 前端安全测试与 Vite 前端生产构建
     3. Tauri v2 Windows x64 Release 打包（生成 NSIS 与 MSI 安装包）
     4. 输出全部安装包路径、体积与 SHA-256 校验值
 #>
@@ -16,9 +16,12 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-Write-Host "==> [1/4] 运行 Rust Clippy 与单元测试 ($Target)..." -ForegroundColor Cyan
+Write-Host "==> [1/4] 运行 Rust 格式检查、Clippy 与单元测试 ($Target)..." -ForegroundColor Cyan
 Push-Location "$PSScriptRoot\..\src-tauri"
 try {
+    cargo fmt -- --check
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
     cargo clippy --target $Target --all-targets -- -D warnings
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
@@ -30,9 +33,12 @@ try {
 
 Write-Host "==> [2/4] 运行前端安全测试并构建 TypeScript + Vite 生产前端..." -ForegroundColor Cyan
 Push-Location "$PSScriptRoot\.."
+$prevCi = $env:CI
 try {
+    $env:CI = "true"
     npm test
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    if ($null -eq $prevCi) { Remove-Item Env:CI -ErrorAction SilentlyContinue } else { $env:CI = $prevCi }
 
     npm run build
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

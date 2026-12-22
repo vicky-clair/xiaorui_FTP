@@ -60,7 +60,8 @@
 | T6 | **前端 WebView 越权调用本地写删或跨会话劫持** | 高 | 若前端被注入恶意脚本，试图通过 `term-*` 窗口删站点、删本地系统目录或覆写可执行文件 | 拆分 `main`/`term-*` Capability、移除 `opener` 插件；后端 `ensure_main_window` 与 `ensure_window_session_access` 强制隔离；`local_delete` 拦截根目录/主目录/系统目录；导出文件限制 `.json`/`.log`/`.txt` 白名单与 10 MB 上限 | 主窗口仍具备合法管理用户工作目录文件的能力 |
 | T7 | **本地凭据泄露与内存残留** | 高 | 普通配置文件或日志中泄露明文密码，或凭据库不可用时降级明文保存 | 密钥仅存 OS Keyring；`load_secrets_strict` 在凭据库不可用时明确报错不降级；`SiteSecrets`/`SiteInput`/`JumpHostConfig`/`S3Client`/`WebDavClient` 实现 `zeroize` 清零与脱敏 `Debug`；Unix 私有文件 `0o600` | Rust 堆分配器/OS 交换分区及浏览器输入态在短时间内仍可能存在瞬态内存副本 |
 | T8 | **明文传输与跳过证书校验风险** | 中 | 用户使用传统 FTP 或开启 `tls_skip_verify` 导致流量被窃听或劫持 | 默认优先 SFTP/FTPS；会话启用明文或跳过 TLS 校验时，底部状态栏持续显示高危警示徽章并写入 `Warn` 级审计日志 | 为兼容内网老旧设备仍保留可选入口 |
-| T9 | **第三方依赖投毒与发布制品篡改** | 高 | 上游 npm/Cargo 包存在已知 CVE 或构建产物被篡改 | CI 集成 `npm audit`、`cargo-audit`、`cargo-deny`、Gitleaks、CodeQL、CycloneDX SBOM；本地发布脚本自动计算 SHA-256 | 尚未配置商业代码签名证书与自动验签更新器（计划后续阶段接入） |
+| T9 | **第三方依赖投毒与发布制品篡改** | 高 | 上游 npm/Cargo 包存在已知 CVE 或构建产物被篡改 | CI 集成 `npm audit`、`cargo-audit`、`cargo-deny`、Gitleaks、CodeQL、CycloneDX SBOM；Windows/Unix 发布脚本统一输出 SHA-256 | 尚未配置商业代码签名证书与自动验签更新器（计划后续阶段按受保护 Tag Job 接入） |
+| T10 | **本机监控后台拉起脚本导致安全软件误报或跨进程探针暴露** | 中-高 | 无签名客户端隐藏调用 `powershell.exe` / `cmd.exe` 或导入 `ntapi`/`OpenProcess` 触发 EDR/杀软启发式阻断 | `local_metrics.rs` 在 Windows/Linux 均采用纯原生只读 API（`kernel32`/`iphlpapi`/`advapi32`、`/proc` + `statvfs`，8 字节对齐缓冲区与 500ms 短缓存）；`local_pty.rs` 纯交互启动白名单 Shell；Windows 原子文件替换使用 `MoveFileExW` | macOS 本机监控暂保留 `sh` 回退；正式公开发布仍建议叠加 Authenticode 代码签名 |
 
 ---
 
@@ -75,5 +76,9 @@
 | 根目录 / 用户主目录 / 系统目录本地删除拦截 | `src-tauri/src/security.rs` | 已自动化（`cargo test`） |
 | 审计日志写入、脱敏防换行伪造与倒序查询 | `src-tauri/src/audit.rs` | 已自动化（`cargo test`） |
 | 按会话批量取消传输（断连清理） | `src-tauri/src/transfer.rs` | 已自动化（`cargo test`） |
-| 前端 Host Key 报错解析、终端 `cd`/路径插入注入防御、多行粘贴检测 | `src/utils/security.test.ts` | 已自动化（`npm test`） |
+| 前端 Host Key 报错解析、终端 `cd`/路径插入注入防御、多行粘贴检测与终端增强规则 | `src/utils/security.test.ts`, `src/utils/terminalEnhance.test.ts` | 已自动化（`npm test`） |
+| 前端纯 DOM 安全弹窗与表单校验（`HostKeyModal`、`DialogModal`、`SiteModal`） | `src/components/SecurityModals.test.tsx` | 已自动化（`npm test`） |
+| 窗口/会话越权隔离（含防远端 `term-*` 拉起本机 Shell）、PTY 配额上限与退出全量回收 | `src-tauri/src/commands.rs` | 已自动化（`cargo test`） |
+| FTP 流式 `max_bytes` 截断防 OOM 与 LIST 恶意条目过滤 | `src-tauri/src/protocols/ftp.rs` | 已自动化（`cargo test`） |
+| 本机零子进程原生监控采集与并发采样防竞态 | `src-tauri/src/local_metrics.rs` | 已自动化（`cargo test`） |
 | 模糊测试（Fuzz Testing）与三端真实 OpenSSH 集成回归 | 待后续专项补齐 | 未执行（已如实标注） |

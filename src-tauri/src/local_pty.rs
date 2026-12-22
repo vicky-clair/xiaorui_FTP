@@ -964,10 +964,21 @@ pub fn open_local_pty(
         })
         .map_err(|e| AppError::Protocol(format!("创建本地 PTY 伪终端失败: {}", e)))?;
 
-    let mut child = pair
-        .slave
-        .spawn_command(cmd)
-        .map_err(|e| AppError::Protocol(format!("启动本地 Shell 进程失败: {}", e)))?;
+    /// RAII 子进程守卫：防止 `try_clone_reader` / `take_writer` 失败提前返回时泄漏孤儿 Shell 进程
+    struct ChildGuard(Option<Box<dyn portable_pty::Child + Send + Sync>>);
+    impl Drop for ChildGuard {
+        fn drop(&mut self) {
+            if let Some(mut child) = self.0.take() {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+        }
+    }
+
+    let mut child_guard =
+        ChildGuard(Some(pair.slave.spawn_command(cmd).map_err(|e| {
+            AppError::Protocol(format!("启动本地 Shell 进程失败: {}", e))
+        })?));
     // 父进程释放 slave 句柄，确保子进程退出时 reader 能够收到 EOF
     drop(pair.slave);
 
@@ -980,6 +991,9 @@ pub fn open_local_pty(
         .take_writer()
         .map_err(|e| AppError::Protocol(format!("打开本地 PTY 写入流失败: {}", e)))?;
     let master = pair.master;
+    let Some(mut child) = child_guard.0.take() else {
+        return Err(AppError::Protocol("本地 Shell 子进程句柄丢失".into()));
+    };
 
     let (cmd_tx, mut cmd_rx) = tokio::sync::mpsc::channel::<PtyCommand>(256);
     let (output_tx, output_rx) = tokio::sync::mpsc::channel::<Vec<u8>>(256);

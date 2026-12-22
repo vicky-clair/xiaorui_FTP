@@ -22,12 +22,26 @@ echo "==> [1/4] 运行 Rust 格式、Clippy 与单元测试 ($TARGET)..."
   cargo test --target "$TARGET"
 )
 
-echo "==> [2/4] 构建 TypeScript + Vite 生产前端..."
+echo "==> [2/4] 运行前端安全测试并构建 TypeScript + Vite 生产前端..."
 (
   cd "$ROOT_DIR"
+  CI=true npm test
   npm run build
   echo "==> [3/4] 打包 Tauri v2 Release x64 安装包..."
   npx tauri build --target "$TARGET"
 )
 
-echo "==> [4/4] 构建完成，产物位于 src-tauri/target/$TARGET/release/bundle/"
+echo "==> [4/4] Release 安装包构建完成："
+BUNDLE_DIR="$ROOT_DIR/src-tauri/target/$TARGET/release/bundle"
+if [[ -d "$BUNDLE_DIR" ]]; then
+  while IFS= read -r -d '' file; do
+    if command -v sha256sum >/dev/null 2>&1; then
+      HASH="$(sha256sum "$file" | awk '{print $1}')"
+    else
+      HASH="$(shasum -a 256 "$file" | awk '{print $1}')"
+    fi
+    SIZE="$(du -h "$file" | awk '{print $1}')"
+    echo "  - $file ($SIZE)"
+    echo "    SHA-256: $HASH"
+  done < <(find "$BUNDLE_DIR" -type f \( -name "*.dmg" -o -name "*.deb" -o -name "*.AppImage" -o -name "*.rpm" \) -print0)
+fi

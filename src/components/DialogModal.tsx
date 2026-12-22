@@ -5,7 +5,7 @@
  * 保证 Windows / macOS / Linux 三平台下新建目录、重命名、删除确认、CHMOD 权限修改等交互完全一致。
  */
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
 
 export type DialogRequest =
@@ -45,14 +45,14 @@ export const DialogModal: React.FC<DialogModalProps> = ({ dialog, onClose }) => 
     }
   }, [dialog]);
 
-  const handleCancel = () => {
+  const handleCancel = useCallback(() => {
     if (dialog.kind === "confirm") {
       dialog.resolve(false);
     } else {
       dialog.resolve(null);
     }
     onClose();
-  };
+  }, [dialog, onClose]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -73,7 +73,7 @@ export const DialogModal: React.FC<DialogModalProps> = ({ dialog, onClose }) => 
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  });
+  }, [handleCancel]);
 
   return (
     <div className="modal-backdrop" onClick={handleCancel}>

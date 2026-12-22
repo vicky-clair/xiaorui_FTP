@@ -125,22 +125,50 @@ pub fn staging_part_path(target_path: &Path) -> PathBuf {
     }
 }
 
+/// 跨平台原子替换目标文件（Windows 使用 `MoveFileExW(MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)` 单次原子提交，避免 `remove_file + rename` 断电丢数据或 TOCTOU）
+fn atomic_replace_file(src: &Path, dst: &Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Storage::FileSystem::{
+            MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
+        };
+        let src_w: Vec<u16> = src
+            .as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        let dst_w: Vec<u16> = dst
+            .as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        // SAFETY: `src_w` 与 `dst_w` 均为 NUL 结尾的合法 UTF-16 宽字符串指针。
+        let ok = unsafe {
+            MoveFileExW(
+                src_w.as_ptr(),
+                dst_w.as_ptr(),
+                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+            )
+        };
+        if ok != 0 {
+            Ok(())
+        } else {
+            Err(std::io::Error::last_os_error())
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        std::fs::rename(src, dst)
+    }
+}
+
 /// 将已完整落盘的 `.part` 临时文件原子提交为正式目标文件，提交前再次确认目标非符号链接
 pub fn commit_staging_file(part_path: &Path, target_path: &Path) -> AppResult<()> {
     ensure_not_symlink_target(target_path)?;
-    if let Err(first_err) = std::fs::rename(part_path, target_path) {
-        // Windows 上目标文件已存在时 rename 会失败，再次校验非符号链接后替换
-        if target_path.exists() {
-            ensure_not_symlink_target(target_path)?;
-            std::fs::remove_file(target_path)?;
-            if let Err(e2) = std::fs::rename(part_path, target_path) {
-                let _ = std::fs::remove_file(part_path);
-                return Err(AppError::Io(e2));
-            }
-            return Ok(());
-        }
+    if let Err(err) = atomic_replace_file(part_path, target_path) {
         let _ = std::fs::remove_file(part_path);
-        return Err(AppError::Io(first_err));
+        return Err(AppError::Io(err));
     }
     Ok(())
 }
@@ -263,18 +291,9 @@ pub fn write_private_file(path: &Path, content: &str) -> AppResult<()> {
         std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))?;
     }
 
-    if let Err(err) = std::fs::rename(&tmp, path) {
-        // Windows 目标文件存在时先移除旧文件再原子替换
-        if path.exists() {
-            std::fs::remove_file(path)?;
-            if let Err(err2) = std::fs::rename(&tmp, path) {
-                let _ = std::fs::remove_file(&tmp);
-                return Err(AppError::Io(err2));
-            }
-        } else {
-            let _ = std::fs::remove_file(&tmp);
-            return Err(AppError::Io(err));
-        }
+    if let Err(err) = atomic_replace_file(&tmp, path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(AppError::Io(err));
     }
 
     #[cfg(unix)]

@@ -60,7 +60,15 @@ pub fn run() {
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| match event.id().as_ref() {
                     "show" => show_main_window(app),
-                    "quit" => app.exit(0),
+                    "quit" => {
+                        let handle = app.clone();
+                        tauri::async_runtime::spawn(async move {
+                            if let Some(state) = handle.try_state::<AppState>() {
+                                state.shutdown_all().await;
+                            }
+                            handle.exit(0);
+                        });
+                    }
                     _ => {}
                 })
                 .on_tray_icon_event(|tray, event| {
@@ -97,6 +105,16 @@ pub fn run() {
                     if should_hide {
                         api.prevent_close();
                         let _ = window.hide();
+                    } else {
+                        // 阻止窗口立即销毁导致进程抢跑，等待全部 PTY/隧道安全回收后再退出
+                        api.prevent_close();
+                        let app_handle = window.app_handle().clone();
+                        tauri::async_runtime::spawn(async move {
+                            if let Some(state) = app_handle.try_state::<AppState>() {
+                                state.shutdown_all().await;
+                            }
+                            app_handle.exit(0);
+                        });
                     }
                 } else if label.starts_with("term-") {
                     let app_handle = window.app_handle().clone();
