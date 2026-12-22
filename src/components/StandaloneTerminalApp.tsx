@@ -9,6 +9,13 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { AlertCircle, CheckCircle2, FolderUp, Info } from "lucide-react";
 import { api } from "../api/tauri";
+import {
+  APP_THEME_STORAGE_KEY,
+  applyAppTheme,
+  isValidAppThemeId,
+  loadSavedAppThemeId,
+  type AppThemeId,
+} from "../utils/themes";
 import { RemoteUploadTargetModal } from "./RemoteUploadTargetModal";
 import { TerminalDrawer } from "./TerminalDrawer";
 
@@ -37,6 +44,7 @@ export function StandaloneTerminalApp() {
   const cwdRef = useRef<string>(cwd);
   cwdRef.current = cwd;
 
+  const [appThemeId, setAppThemeId] = useState<AppThemeId>(() => loadSavedAppThemeId());
   const [dragOver, setDragOver] = useState(false);
   const [pendingUploadPaths, setPendingUploadPaths] = useState<string[] | null>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
@@ -49,10 +57,19 @@ export function StandaloneTerminalApp() {
     }, 3600);
   }, []);
 
-  // 跟随系统深浅色主题
+  // 与主窗口实时同步 30 套外观与终端主题
   useEffect(() => {
-    const dark = window.matchMedia("(prefers-color-scheme: dark)").matches;
-    document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
+    applyAppTheme(appThemeId, { persist: false });
+  }, [appThemeId]);
+
+  useEffect(() => {
+    const onStorage = (ev: StorageEvent) => {
+      if (ev.key === APP_THEME_STORAGE_KEY && isValidAppThemeId(ev.newValue)) {
+        setAppThemeId(ev.newValue);
+      }
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
   }, []);
 
   // 独立 SSH 终端窗口支持直接拖入本地文件/文件夹，自动走 SFTP 队列递归上传到远端目录
@@ -95,6 +112,7 @@ export function StandaloneTerminalApp() {
     <div style={{ width: "100%", height: "100%", position: "relative" }}>
       <TerminalDrawer
         mode={terminalKind}
+        appThemeId={appThemeId}
         sessionId={sessionId}
         sessionName={sessionName}
         cwd={cwd}

@@ -9,18 +9,19 @@ import React, { useEffect, useRef, useState } from "react";
 import {
   Activity,
   ArrowLeftRight,
+  Check,
   ChevronDown,
   Columns2,
   Download,
   Laptop,
-  Moon,
+  Palette,
   PanelLeft,
   Plus,
   Server,
-  Sun,
   Terminal,
   Zap,
 } from "lucide-react";
+import { APP_THEMES, getAppTheme, type AppThemeId } from "../utils/themes";
 
 interface TopBarProps {
   sidebarOpen: boolean;
@@ -32,8 +33,8 @@ interface TopBarProps {
   onShowBothPanes: () => void;
   monitorOpen: boolean;
   onToggleMonitor: () => void;
-  theme: "light" | "dark";
-  onToggleTheme: () => void;
+  themeId: AppThemeId;
+  onSelectTheme: (themeId: AppThemeId) => void;
   transferOpen: boolean;
   activeTransferCount: number;
   onToggleTransfers: () => void;
@@ -58,8 +59,8 @@ export const TopBar: React.FC<TopBarProps> = ({
   onShowBothPanes,
   monitorOpen,
   onToggleMonitor,
-  theme,
-  onToggleTheme,
+  themeId,
+  onSelectTheme,
   transferOpen,
   activeTransferCount,
   onToggleTransfers,
@@ -76,17 +77,26 @@ export const TopBar: React.FC<TopBarProps> = ({
   const [uri, setUri] = useState("");
   const [focused, setFocused] = useState(false);
   const [paneMenuOpen, setPaneMenuOpen] = useState(false);
+  const [themeMenuOpen, setThemeMenuOpen] = useState(false);
   const paneMenuRef = useRef<HTMLDivElement>(null);
+  const themeMenuRef = useRef<HTMLDivElement>(null);
+  const activeTheme = getAppTheme(themeId);
 
   useEffect(() => {
-    if (!paneMenuOpen) return;
+    if (!paneMenuOpen && !themeMenuOpen) return;
     const onDocDown = (ev: MouseEvent) => {
       if (paneMenuRef.current && !paneMenuRef.current.contains(ev.target as Node)) {
         setPaneMenuOpen(false);
       }
+      if (themeMenuRef.current && !themeMenuRef.current.contains(ev.target as Node)) {
+        setThemeMenuOpen(false);
+      }
     };
     const onKey = (ev: KeyboardEvent) => {
-      if (ev.key === "Escape") setPaneMenuOpen(false);
+      if (ev.key === "Escape") {
+        setPaneMenuOpen(false);
+        setThemeMenuOpen(false);
+      }
     };
     window.addEventListener("mousedown", onDocDown);
     window.addEventListener("keydown", onKey);
@@ -94,7 +104,7 @@ export const TopBar: React.FC<TopBarProps> = ({
       window.removeEventListener("mousedown", onDocDown);
       window.removeEventListener("keydown", onKey);
     };
-  }, [paneMenuOpen]);
+  }, [paneMenuOpen, themeMenuOpen]);
 
   const paneLabel =
     showLocalPane && showRemotePane
@@ -280,15 +290,100 @@ export const TopBar: React.FC<TopBarProps> = ({
           )}
         </div>
 
-        <button
-          type="button"
-          className="btn-tool"
-          onClick={onToggleTheme}
-          title={theme === "light" ? "切换为深色外观" : "切换为浅色外观"}
-        >
-          {theme === "light" ? <Moon size={14} /> : <Sun size={14} />}
-          {theme === "light" ? "深色" : "浅色"}
-        </button>
+        <div className="term-popover-wrap" ref={themeMenuRef}>
+          <button
+            type="button"
+            className={`btn-tool ${themeMenuOpen ? "active" : ""}`}
+            onClick={() => setThemeMenuOpen((v) => !v)}
+            title={`外观主题：${activeTheme.name}（应用与终端默认同步变色）`}
+          >
+            <Palette size={14} />
+            <span
+              style={{
+                width: 9,
+                height: 9,
+                borderRadius: "50%",
+                background: activeTheme.ui.accent,
+                border: `1.5px solid ${activeTheme.ui.bg}`,
+                boxShadow: "0 0 0 1px var(--border-strong)",
+                flexShrink: 0,
+              }}
+            />
+            <span style={{ maxWidth: 96, overflow: "hidden", textOverflow: "ellipsis" }}>
+              {activeTheme.name}
+            </span>
+            <ChevronDown size={12} />
+          </button>
+
+          {themeMenuOpen && (
+            <div
+              className="term-popover"
+              style={{
+                minWidth: 230,
+                maxHeight: 420,
+                overflowY: "auto",
+                right: 0,
+                left: "auto",
+              }}
+            >
+              <div className="term-popover-section-title">
+                外观与终端主题 ({APP_THEMES.length})
+              </div>
+              {APP_THEMES.map((t) => {
+                const selected = t.id === activeTheme.id;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    className="term-popover-toggle"
+                    style={
+                      selected
+                        ? { background: "var(--surface-active)", fontWeight: 600 }
+                        : undefined
+                    }
+                    onClick={() => {
+                      onSelectTheme(t.id);
+                      setThemeMenuOpen(false);
+                    }}
+                  >
+                    <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+                      <span
+                        style={{
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: 2,
+                          padding: 2,
+                          borderRadius: 4,
+                          background: t.ui.bg,
+                          border: `1px solid ${t.ui.borderStrong}`,
+                        }}
+                      >
+                        <span
+                          style={{
+                            width: 8,
+                            height: 8,
+                            borderRadius: 2,
+                            background: t.ui.surface,
+                          }}
+                        />
+                        <span
+                          style={{
+                            width: 8,
+                            height: 8,
+                            borderRadius: 2,
+                            background: t.ui.accent,
+                          }}
+                        />
+                      </span>
+                      <span>{t.name}</span>
+                    </span>
+                    {selected && <Check size={13} color="var(--accent)" />}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
       </div>
     </header>
   );

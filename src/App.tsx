@@ -49,6 +49,7 @@ import {
   parseHostKeyError,
   type HostKeyPrompt,
 } from "./utils/security";
+import { applyAppTheme, loadSavedAppThemeId, type AppThemeId } from "./utils/themes";
 import {
   formatBytes,
   PROTOCOL_META,
@@ -69,9 +70,14 @@ interface Toast {
 }
 
 export default function App() {
-  const [theme, setTheme] = useState<"light" | "dark">(() =>
-    window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"
-  );
+  const [themeId, setThemeId] = useState<AppThemeId>(() => {
+    try {
+      if (localStorage.getItem("xiaorui_ftp_app_theme")) return loadSavedAppThemeId();
+    } catch {
+      // ignore
+    }
+    return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  });
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [showLocalPane, setShowLocalPane] = useState(true);
   const [showRemotePane, setShowRemotePane] = useState(true);
@@ -199,8 +205,8 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    document.documentElement.setAttribute("data-theme", theme);
-  }, [theme]);
+    applyAppTheme(themeId);
+  }, [themeId]);
 
   const activeSession = sessions.find((s) => s.sessionId === activeSessionId) ?? null;
   activeSessionIdRef.current = activeSessionId;
@@ -1081,8 +1087,8 @@ export default function App() {
         }}
         monitorOpen={monitorOpen}
         onToggleMonitor={() => setMonitorOpen((v) => !v)}
-        theme={theme}
-        onToggleTheme={() => setTheme((t) => (t === "light" ? "dark" : "light"))}
+        themeId={themeId}
+        onSelectTheme={setThemeId}
         transferOpen={transferOpen}
         activeTransferCount={activeTransferCount}
         onToggleTransfers={() => {
@@ -1419,6 +1425,7 @@ export default function App() {
             <TerminalDrawer
               key={`local-${localTerminalKey}`}
               mode="local"
+              appThemeId={themeId}
               sessionId="__local__"
               sessionName="本地终端"
               cwd={localTerminalCwd || localPath}
@@ -1438,6 +1445,7 @@ export default function App() {
             <TerminalDrawer
               key={activeSession.sessionId}
               mode="ssh"
+              appThemeId={themeId}
               remoteOsFamily={serverMetrics?.osFamily}
               sessionId={activeSession.sessionId}
               sessionName={activeSession.name}

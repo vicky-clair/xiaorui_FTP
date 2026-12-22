@@ -58,6 +58,14 @@ import type {
 import { readClipboardText, writeClipboardText } from "../utils/clipboard";
 import { isDangerousMultilinePaste } from "../utils/security";
 import {
+  APP_THEME_CHANGE_EVENT,
+  APP_THEME_STORAGE_KEY,
+  getAppTheme,
+  isValidAppThemeId,
+  loadSavedAppThemeId,
+  type AppThemeId,
+} from "../utils/themes";
+import {
   buildAsciinemaV2,
   buildOsCdCommand,
   DEFAULT_HIGHLIGHT_RULES,
@@ -84,6 +92,7 @@ export interface TerminalCommandRequest {
 
 interface TerminalDrawerProps {
   mode?: "ssh" | "local";
+  appThemeId?: AppThemeId;
   remoteOsFamily?: string | null;
   sessionId: string;
   sessionName: string;
@@ -123,9 +132,9 @@ interface PtyTabHandle {
   getSize: () => { cols: number; rows: number };
 }
 
-type ThemeKey = "win_default" | "github_dark" | "one_dark" | "monokai" | "solarized_light" | "matrix";
+type ThemeKey = "follow_app" | "win_default" | "github_dark" | "one_dark" | "monokai" | "solarized_light" | "matrix";
 
-const TERMINAL_THEMES: Record<Exclude<ThemeKey, "win_default">, { label: string; bg: string; theme: ITheme }> = {
+const TERMINAL_THEMES: Record<Exclude<ThemeKey, "follow_app" | "win_default">, { label: string; bg: string; theme: ITheme }> = {
   github_dark: {
     label: "GitHub Dark",
     bg: "#0d1117",
@@ -290,7 +299,7 @@ const TERMINAL_FONTS: Record<Exclude<FontKey, "win_default">, { label: string; f
 
 const STORAGE_FONT = "xiaorui_term_font_size";
 const STORAGE_FONT_FAMILY = "xiaorui_term_font_family";
-const STORAGE_THEME = "xiaorui_term_theme";
+const STORAGE_THEME = "xiaorui_term_theme_v2";
 const STORAGE_COPY_SEL = "xiaorui_term_copy_on_select";
 const STORAGE_VIM_MODE = "xiaorui_term_vim_mode";
 const STORAGE_FOLLOW_SFTP = "xiaorui_term_follow_sftp";
@@ -1118,6 +1127,7 @@ PtyTabPane.displayName = "PtyTabPane";
 
 export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({
   mode = "ssh",
+  appThemeId,
   remoteOsFamily,
   sessionId,
   sessionName,
@@ -1216,11 +1226,35 @@ export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({
     if (saved === "win_default") return "win_default";
     return saved && saved in TERMINAL_FONTS ? saved : "auto_nf";
   });
+  const [liveAppThemeId, setLiveAppThemeId] = useState<AppThemeId>(
+    () => appThemeId ?? loadSavedAppThemeId()
+  );
+  useEffect(() => {
+    if (appThemeId) setLiveAppThemeId(appThemeId);
+  }, [appThemeId]);
+  useEffect(() => {
+    const onThemeEvt = (ev: Event) => {
+      const next = (ev as CustomEvent<string>).detail;
+      if (isValidAppThemeId(next)) setLiveAppThemeId(next);
+    };
+    const onStorage = (ev: StorageEvent) => {
+      if (ev.key === APP_THEME_STORAGE_KEY && isValidAppThemeId(ev.newValue)) {
+        setLiveAppThemeId(ev.newValue);
+      }
+    };
+    window.addEventListener(APP_THEME_CHANGE_EVENT, onThemeEvt);
+    window.addEventListener("storage", onStorage);
+    return () => {
+      window.removeEventListener(APP_THEME_CHANGE_EVENT, onThemeEvt);
+      window.removeEventListener("storage", onStorage);
+    };
+  }, []);
+
   const [themeKey, setThemeKey] = useState<ThemeKey>(() => {
-    if (isLocalOnly) return "win_default";
     const saved = localStorage.getItem(STORAGE_THEME) as ThemeKey | null;
-    if (saved === "win_default") return "win_default";
-    return saved && saved in TERMINAL_THEMES ? saved : "github_dark";
+    if (saved === "follow_app" || saved === "win_default") return saved;
+    if (saved && saved in TERMINAL_THEMES) return saved;
+    return "follow_app";
   });
   const [copyOnSelect, setCopyOnSelect] = useState<boolean>(() => {
     const saved = localStorage.getItem(STORAGE_COPY_SEL);
@@ -1411,8 +1445,8 @@ export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({
     if (!isLocalOnly) localStorage.setItem(STORAGE_FONT_FAMILY, fontKey);
   }, [fontKey, isLocalOnly]);
   useEffect(() => {
-    if (!isLocalOnly) localStorage.setItem(STORAGE_THEME, themeKey);
-  }, [themeKey, isLocalOnly]);
+    localStorage.setItem(STORAGE_THEME, themeKey);
+  }, [themeKey]);
   useEffect(() => {
     localStorage.setItem(STORAGE_COPY_SEL, String(copyOnSelect));
   }, [copyOnSelect]);
@@ -1513,13 +1547,19 @@ export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({
       ? buildFontStack(localDefaults?.fontFamily)
       : TERMINAL_FONTS[fontKey].family;
 
+  const activeAppTheme = getAppTheme(liveAppThemeId);
   const resolvedThemeEntry =
-    themeKey === "win_default" && localDefaults?.theme
+    themeKey === "follow_app"
       ? {
-          bg: localDefaults.theme.background,
-          theme: toXtermTheme(localDefaults.theme),
+          bg: activeAppTheme.terminal.background ?? activeAppTheme.ui.bg,
+          theme: activeAppTheme.terminal,
         }
-      : TERMINAL_THEMES[themeKey === "win_default" ? "github_dark" : themeKey];
+      : themeKey === "win_default" && localDefaults?.theme
+        ? {
+            bg: localDefaults.theme.background,
+            theme: toXtermTheme(localDefaults.theme),
+          }
+        : TERMINAL_THEMES[themeKey === "win_default" ? "github_dark" : themeKey];
 
   const resolvedCursorStyle: "bar" | "block" | "underline" =
     isLocalOnly &&
@@ -2103,12 +2143,15 @@ export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({
                     value={themeKey}
                     onChange={(e) => setThemeKey(e.target.value as ThemeKey)}
                   >
+                    <option value="follow_app">
+                      跟随应用主题 ({activeAppTheme.name})
+                    </option>
                     <option value="win_default">
                       {localDefaults?.schemeName
                         ? `Windows 默认 (${localDefaults.schemeName})`
                         : "Windows 默认配色"}
                     </option>
-                    {(Object.keys(TERMINAL_THEMES) as Exclude<ThemeKey, "win_default">[]).map(
+                    {(Object.keys(TERMINAL_THEMES) as Exclude<ThemeKey, "follow_app" | "win_default">[]).map(
                       (k) => (
                         <option key={k} value={k}>
                           {TERMINAL_THEMES[k].label}
