@@ -337,6 +337,9 @@ pub struct SessionInfo {
     pub host: String,
     pub port: u16,
     pub current_path: String,
+    /// 远端登录用户主目录（SFTP 会话通过 canonicalize(".") 自动探测，用于终端 `~` 展开与初始目录）
+    #[serde(default)]
+    pub home_dir: Option<String>,
     pub supports_shell: bool,
     pub supports_chmod: bool,
     /// 是否处于明文传输状态（如 FTP 或 HTTP WebDAV/S3），供前端显示持续安全警示

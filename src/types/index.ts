@@ -209,6 +209,7 @@ export interface SessionInfo {
   host: string;
   port: number;
   currentPath: string;
+  homeDir?: string | null;
   supportsShell: boolean;
   supportsChmod: boolean;
   /** 是否使用明文传输协议（如 FTP / HTTP） */

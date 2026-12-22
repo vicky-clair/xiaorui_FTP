@@ -664,6 +664,14 @@ impl SftpClient {
 
 #[async_trait]
 impl RemoteFs for SftpClient {
+    async fn home_dir(&self) -> Option<String> {
+        self.sftp
+            .canonicalize(".")
+            .await
+            .ok()
+            .map(|p| normalize_remote_path(&p))
+    }
+
     async fn list_dir(&self, path: &str) -> AppResult<Vec<FileEntry>> {
         validate_remote_path_no_control(path)?;
         let norm = normalize_remote_path(path);

@@ -843,6 +843,7 @@ async fn create_session(
                 .as_deref()
                 .is_some_and(|e| e.to_ascii_lowercase().starts_with("http://")));
 
+    let home_dir = fs.home_dir().await;
     let session_id = Uuid::new_v4().to_string();
     let info = SessionInfo {
         session_id: session_id.clone(),
@@ -856,6 +857,7 @@ async fn create_session(
         host: site.host.clone(),
         port: site.port,
         current_path: normalize_remote_path(&site.remote_path),
+        home_dir,
         supports_shell: site.protocol.supports_shell(),
         supports_chmod: site.protocol.supports_chmod(),
         insecure_transport,
@@ -1948,10 +1950,15 @@ pub async fn open_terminal_window(
     let enc_host = utf8_percent_encode(&info.host, NON_ALPHANUMERIC).to_string();
     let cur_cwd = cwd.unwrap_or_else(|| info.current_path.clone());
     let enc_cwd = utf8_percent_encode(&cur_cwd, NON_ALPHANUMERIC).to_string();
+    let home_query = info
+        .home_dir
+        .as_deref()
+        .map(|h| format!("&homeDir={}", utf8_percent_encode(h, NON_ALPHANUMERIC)))
+        .unwrap_or_default();
 
     let url = format!(
-        "index.html?mode=terminal&sessionId={}&name={}&host={}&cwd={}",
-        enc_sid, enc_name, enc_host, enc_cwd
+        "index.html?mode=terminal&sessionId={}&name={}&host={}&cwd={}{}",
+        enc_sid, enc_name, enc_host, enc_cwd, home_query
     );
 
     // 先登记窗口与会话绑定关系，避免新窗口启动瞬间调用 ssh_pty_open 时发生竞态

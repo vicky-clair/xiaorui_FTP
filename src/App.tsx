@@ -417,9 +417,9 @@ export default function App() {
   );
 
   const loadRemoteDir = useCallback(
-    async (sessionId: string, path: string) => {
+    async (sessionId: string, path: string, options?: { silent?: boolean }) => {
       const seq = ++remoteListSeqRef.current;
-      setRemoteLoading(true);
+      if (!options?.silent) setRemoteLoading(true);
       try {
         const list = await api.remoteListDir(sessionId, path);
         setSessions((prev) =>
@@ -432,11 +432,19 @@ export default function App() {
         setRemotePath(path);
         setRemoteEntries(list);
       } catch (err) {
-        if (activeSessionIdRef.current === sessionId && remoteListSeqRef.current === seq) {
+        if (
+          !options?.silent &&
+          activeSessionIdRef.current === sessionId &&
+          remoteListSeqRef.current === seq
+        ) {
           pushToast(String(err), "error");
         }
       } finally {
-        if (activeSessionIdRef.current === sessionId && remoteListSeqRef.current === seq) {
+        if (
+          !options?.silent &&
+          activeSessionIdRef.current === sessionId &&
+          remoteListSeqRef.current === seq
+        ) {
           setRemoteLoading(false);
         }
       }
@@ -1420,6 +1428,7 @@ export default function App() {
               sessionId={activeSession.sessionId}
               sessionName={activeSession.name}
               cwd={remotePath}
+              homeDir={activeSession.homeDir}
               localCwd={localPath}
               maximized={terminalMaximized || (!showLocalPane && !showRemotePane)}
               pendingCommand={terminalCommand}
@@ -1429,7 +1438,7 @@ export default function App() {
                   detectedPath &&
                   detectedPath !== remotePathRef.current
                 ) {
-                  void loadRemoteDir(activeSession.sessionId, detectedPath);
+                  void loadRemoteDir(activeSession.sessionId, detectedPath, { silent: true });
                 }
               }}
               onToggleMaximize={() => setTerminalMaximized((v) => !v)}

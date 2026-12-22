@@ -142,6 +142,11 @@ pub trait RemoteFs: Send + Sync {
             "仅 SFTP/SSH 会话支持端口转发隧道".into(),
         ))
     }
+
+    /// 查询当前远端登录用户的默认主目录（仅 SFTP/SSH 实现，用于终端初始目录与 `~` 展开）
+    async fn home_dir(&self) -> Option<String> {
+        None
+    }
 }
 
 /// 根据站点配置与密钥分发并建立对应的远程协议连接

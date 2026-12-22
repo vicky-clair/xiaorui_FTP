@@ -5,7 +5,7 @@
  * 支持自由拖动到副屏、原生最大化/缩小、本地文件拖放直传 SFTP，以及一键切回主文件窗口。
  */
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { AlertCircle, CheckCircle2, FolderUp, Info } from "lucide-react";
 import { api } from "../api/tauri";
@@ -25,7 +25,16 @@ export function StandaloneTerminalApp() {
     terminalKind === "local"
       ? "本地终端"
       : params.get("name") || params.get("host") || "SSH 终端";
-  const cwd = params.get("cwd") || (terminalKind === "local" ? "" : "/");
+  const homeDir = params.get("homeDir") || null;
+  const initialCwdParam = params.get("cwd") || "";
+  const [cwd, setCwd] = useState<string>(() => {
+    if (terminalKind === "local") return initialCwdParam;
+    // SSH 登录 Shell 默认启动在 $HOME，若初始传入为 `/` 且已知远端主目录则优先指向 $HOME
+    if (initialCwdParam && initialCwdParam !== "/") return initialCwdParam;
+    return homeDir || initialCwdParam || "/";
+  });
+  const cwdRef = useRef<string>(cwd);
+  cwdRef.current = cwd;
 
   const [dragOver, setDragOver] = useState(false);
   const [toasts, setToasts] = useState<Toast[]>([]);
@@ -59,12 +68,13 @@ export function StandaloneTerminalApp() {
           } else if (payload.type === "drop") {
             setDragOver(false);
             if (payload.paths.length === 0) return;
+            const targetDir = cwdRef.current || "/";
             try {
-              const queued = await api.enqueueUploadPaths(sessionId, payload.paths, cwd);
+              const queued = await api.enqueueUploadPaths(sessionId, payload.paths, targetDir);
               pushToast(
                 queued.length > 0
-                  ? `已通过 SFTP 加入 ${queued.length} 个上传任务到 ${cwd}`
-                  : `已在远端 ${cwd} 创建空文件夹`,
+                  ? `已通过 SFTP 加入 ${queued.length} 个上传任务到 ${targetDir}`
+                  : `已在远端 ${targetDir} 创建空文件夹`,
                 "success"
               );
             } catch (err) {
@@ -79,7 +89,7 @@ export function StandaloneTerminalApp() {
     return () => {
       if (unlisten) unlisten();
     };
-  }, [sessionId, cwd, pushToast]);
+  }, [sessionId, terminalKind, pushToast]);
 
   if (terminalKind === "ssh" && !sessionId) {
     return (
@@ -97,7 +107,12 @@ export function StandaloneTerminalApp() {
         sessionId={sessionId}
         sessionName={sessionName}
         cwd={cwd}
+        homeDir={homeDir}
         localCwd={terminalKind === "local" ? cwd : undefined}
+        onRemoteCwdDetected={(detectedPath) => {
+          cwdRef.current = detectedPath;
+          setCwd(detectedPath);
+        }}
         standalone={true}
         onNotify={pushToast}
       />

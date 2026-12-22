@@ -71,6 +71,8 @@ import {
   matchDangerousCommand,
   parseOsc52Write,
   parseOsc7Path,
+  parseOscTitlePath,
+  resolveCdTarget,
   type DangerousCommandMatch,
   type HighlightRule,
   type RecordingFrame,
@@ -87,6 +89,7 @@ interface TerminalDrawerProps {
   sessionId: string;
   sessionName: string;
   cwd: string;
+  homeDir?: string | null;
   localCwd?: string;
   standalone?: boolean;
   maximized?: boolean;
@@ -394,6 +397,9 @@ const PtyTabPane = React.forwardRef<
     onOpenHistory: () => void;
     onZoomDelta: (delta: number | "reset") => void;
     onRequestPaste: (text: string) => void;
+    homeDir?: string | null;
+    initialRemoteCwd?: string;
+    onTerminalCwdChange?: (path: string) => void;
     onRemoteCwdDetected?: (path: string) => void;
     onDangerousCommand: (
       cmd: string,
@@ -431,6 +437,9 @@ const PtyTabPane = React.forwardRef<
       onOpenHistory,
       onZoomDelta,
       onRequestPaste,
+      homeDir,
+      initialRemoteCwd,
+      onTerminalCwdChange,
       onRemoteCwdDetected,
       onDangerousCommand,
       onRecordCommand,
@@ -456,6 +465,10 @@ const PtyTabPane = React.forwardRef<
     const onZoomDeltaRef = useRef(onZoomDelta);
     const onStatusChangeRef = useRef(onStatusChange);
     const onRequestPasteRef = useRef(onRequestPaste);
+    const homeDirRef = useRef(homeDir);
+    const terminalCwdRef = useRef<string>(homeDir || initialRemoteCwd || "/");
+    const prevTerminalCwdRef = useRef<string | null>(null);
+    const onTerminalCwdChangeRef = useRef(onTerminalCwdChange);
     const onRemoteCwdDetectedRef = useRef(onRemoteCwdDetected);
     const onDangerousCommandRef = useRef(onDangerousCommand);
     const onRecordCommandRef = useRef(onRecordCommand);
@@ -496,6 +509,12 @@ const PtyTabPane = React.forwardRef<
     useEffect(() => {
       onRequestPasteRef.current = onRequestPaste;
     }, [onRequestPaste]);
+    useEffect(() => {
+      homeDirRef.current = homeDir;
+    }, [homeDir]);
+    useEffect(() => {
+      onTerminalCwdChangeRef.current = onTerminalCwdChange;
+    }, [onTerminalCwdChange]);
     useEffect(() => {
       onRemoteCwdDetectedRef.current = onRemoteCwdDetected;
     }, [onRemoteCwdDetected]);
@@ -675,13 +694,39 @@ const PtyTabPane = React.forwardRef<
         return true;
       });
       const osc8Disp = term.parser.registerOscHandler(8, () => true);
-      // 终端 -> SFTP 目录自动跟随：解析现代 Shell (zsh/bash/fish) 上报的 OSC 7 当前工作目录
+      // 终端 -> SFTP 目录自动跟随：同时兼容 OSC 7、OSC 0/2 窗口标题及 cd 命令追踪
+      const reportDetectedRemoteCwd = (nextPath: string) => {
+        if (kind !== "ssh" || !nextPath) return;
+        if (nextPath !== terminalCwdRef.current) {
+          prevTerminalCwdRef.current = terminalCwdRef.current;
+          terminalCwdRef.current = nextPath;
+        }
+        onTerminalCwdChangeRef.current?.(nextPath);
+        if (followSftpRef.current) {
+          onRemoteCwdDetectedRef.current?.(nextPath);
+        }
+      };
+
       const osc7Disp = term.parser.registerOscHandler(7, (payload) => {
-        if (kind === "ssh" && followSftpRef.current) {
+        if (kind === "ssh") {
           const parsed = parseOsc7Path(payload);
-          if (parsed) onRemoteCwdDetectedRef.current?.(parsed);
+          if (parsed) reportDetectedRemoteCwd(parsed);
         }
         return true;
+      });
+      const osc0Disp = term.parser.registerOscHandler(0, (payload) => {
+        if (kind === "ssh") {
+          const parsed = parseOscTitlePath(payload, homeDirRef.current);
+          if (parsed) reportDetectedRemoteCwd(parsed);
+        }
+        return false;
+      });
+      const osc2Disp = term.parser.registerOscHandler(2, (payload) => {
+        if (kind === "ssh") {
+          const parsed = parseOscTitlePath(payload, homeDirRef.current);
+          if (parsed) reportDetectedRemoteCwd(parsed);
+        }
+        return false;
       });
       termRef.current = term;
       fitRef.current = fitAddon;
@@ -955,6 +1000,17 @@ const PtyTabPane = React.forwardRef<
           }
           if (!isHiddenSecretInput && submitted) {
             onRecordCommandRef.current(submitted);
+            if (kind === "ssh") {
+              const cdTarget = resolveCdTarget(
+                submitted,
+                terminalCwdRef.current,
+                prevTerminalCwdRef.current,
+                homeDirRef.current
+              );
+              if (cdTarget) {
+                reportDetectedRemoteCwd(cdTarget);
+              }
+            }
           }
           void api.sshPtyWrite(tid, data);
           onBroadcastInputRef.current?.(data);
@@ -1061,6 +1117,8 @@ const PtyTabPane = React.forwardRef<
         osc52Disp.dispose();
         osc8Disp.dispose();
         osc7Disp.dispose();
+        osc0Disp.dispose();
+        osc2Disp.dispose();
         dataDisp.dispose();
         if (unlistenData) unlistenData();
         if (unlistenExit) unlistenExit();
@@ -1120,6 +1178,7 @@ export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({
   sessionId,
   sessionName,
   cwd,
+  homeDir,
   localCwd,
   standalone = false,
   maximized = false,
@@ -1131,6 +1190,15 @@ export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({
   onClose,
 }) => {
   const isLocalOnly = mode === "local";
+  // SSH 登录 Shell 默认启动在远端 $HOME，随用户在终端内 cd / OSC 7 / OSC 0/2 实时更新上传目标目录
+  const [terminalCwd, setTerminalCwd] = useState<string>(() =>
+    mode === "ssh" ? homeDir || cwd || "/" : cwd
+  );
+  useEffect(() => {
+    if (mode === "ssh" && cwd && cwd !== "/") {
+      setTerminalCwd(cwd);
+    }
+  }, [mode, cwd]);
   const [tabs, setTabs] = useState<TabMeta[]>(() =>
     isLocalOnly
       ? [
@@ -1726,14 +1794,15 @@ export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({
     );
   };
 
-  /** 类 Xshell rz / Xftp 体验：从本地选择文件直接 SFTP 上传至当前远程目录 */
+  /** 类 Xshell rz / Xftp 体验：从本地选择文件直接 SFTP 上传至当前终端所在远程目录 */
   const handleUploadLocalFiles = async () => {
+    const uploadDir = terminalCwd || homeDir || cwd || "/";
     try {
-      const picked = await open({ multiple: true, title: `选择本地文件上传到远程 ${cwd}` });
+      const picked = await open({ multiple: true, title: `选择本地文件上传到远程 ${uploadDir}` });
       if (!picked) return;
       const paths = Array.isArray(picked) ? picked : [picked];
-      const queued = await api.enqueueUploadPaths(sessionId, paths, cwd || "/");
-      onNotify?.(`已通过 SFTP 加入 ${queued.length} 个上传任务到 ${cwd || "/"}`, "success");
+      const queued = await api.enqueueUploadPaths(sessionId, paths, uploadDir);
+      onNotify?.(`已通过 SFTP 加入 ${queued.length} 个上传任务到 ${uploadDir}`, "success");
     } catch (err) {
       onNotify?.(`上传失败：${String(err)}`, "error");
     }
@@ -2786,6 +2855,9 @@ export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({
             onOpenHistory={() => setHistoryOpen((v) => !v)}
             onZoomDelta={handleZoom}
             onRequestPaste={handleRequestPaste}
+            homeDir={homeDir}
+            initialRemoteCwd={terminalCwd}
+            onTerminalCwdChange={(nextDir) => setTerminalCwd(nextDir)}
             onRemoteCwdDetected={onRemoteCwdDetected}
             onDangerousCommand={(cmd, match, proceed, cancel) =>
               setPendingDanger({ cmd, match, proceed, cancel })
