@@ -203,6 +203,8 @@ export default function App() {
 
   const activeSession = sessions.find((s) => s.sessionId === activeSessionId) ?? null;
   activeSessionIdRef.current = activeSessionId;
+  remotePathRef.current = remotePath;
+  localPathRef.current = localPath;
   const activeSupportsShellRef = useRef<boolean>(Boolean(activeSession?.supportsShell));
   activeSupportsShellRef.current = Boolean(activeSession?.supportsShell);
   const localListSeqRef = useRef(0);
@@ -426,6 +428,7 @@ export default function App() {
         if (activeSessionIdRef.current !== sessionId || remoteListSeqRef.current !== seq) {
           return;
         }
+        remotePathRef.current = path;
         setRemotePath(path);
         setRemoteEntries(list);
       } catch (err) {
@@ -557,6 +560,8 @@ export default function App() {
         if (prev.some((s) => s.sessionId === sess.sessionId)) return prev;
         return [...prev, sess];
       });
+      // 同步更新 ref，避免紧随其后的 loadRemoteDir 在内网毫秒级返回时因 React 尚未重渲染而被误判为旧标签丢弃
+      activeSessionIdRef.current = sess.sessionId;
       setActiveSessionId(sess.sessionId);
       setTerminalOpen(false);
       await loadRemoteDir(sess.sessionId, sess.currentPath || "/");
@@ -666,11 +671,15 @@ export default function App() {
     setSessions(next);
     if (activeSessionIdRef.current === sessionId) {
       const fallback = next[0] ?? null;
-      setActiveSessionId(fallback ? fallback.sessionId : null);
+      const nextId = fallback ? fallback.sessionId : null;
+      activeSessionIdRef.current = nextId;
+      setActiveSessionId(nextId);
       if (fallback) {
         if (!fallback.supportsShell) setTerminalOpen(false);
         void loadRemoteDir(fallback.sessionId, fallback.currentPath);
       } else {
+        remotePathRef.current = "/";
+        setRemotePath("/");
         setRemoteEntries([]);
         setTerminalOpen(false);
       }
@@ -1125,6 +1134,7 @@ export default function App() {
                     key={s.sessionId}
                     className={`session-tab ${isActive ? "active" : ""}`}
                     onClick={() => {
+                      activeSessionIdRef.current = s.sessionId;
                       setActiveSessionId(s.sessionId);
                       if (!s.supportsShell && terminalMode === "ssh") setTerminalOpen(false);
                       void loadRemoteDir(s.sessionId, s.currentPath);
