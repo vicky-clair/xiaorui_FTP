@@ -9,6 +9,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { AlertCircle, CheckCircle2, FolderUp, Info } from "lucide-react";
 import { api } from "../api/tauri";
+import { RemoteUploadTargetModal } from "./RemoteUploadTargetModal";
 import { TerminalDrawer } from "./TerminalDrawer";
 
 interface Toast {
@@ -37,6 +38,7 @@ export function StandaloneTerminalApp() {
   cwdRef.current = cwd;
 
   const [dragOver, setDragOver] = useState(false);
+  const [pendingUploadPaths, setPendingUploadPaths] = useState<string[] | null>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
 
   const pushToast = useCallback((text: string, kind: Toast["kind"] = "info") => {
@@ -68,18 +70,7 @@ export function StandaloneTerminalApp() {
           } else if (payload.type === "drop") {
             setDragOver(false);
             if (payload.paths.length === 0) return;
-            const targetDir = cwdRef.current || "/";
-            try {
-              const queued = await api.enqueueUploadPaths(sessionId, payload.paths, targetDir);
-              pushToast(
-                queued.length > 0
-                  ? `已通过 SFTP 加入 ${queued.length} 个上传任务到 ${targetDir}`
-                  : `已在远端 ${targetDir} 创建空文件夹`,
-                "success"
-              );
-            } catch (err) {
-              pushToast(`拖放上传失败：${String(err)}`, "error");
-            }
+            setPendingUploadPaths(payload.paths);
           }
         });
       } catch {
@@ -121,12 +112,39 @@ export function StandaloneTerminalApp() {
         <div className="drop-overlay">
           <div className="drop-overlay-card">
             <FolderUp size={26} />
-            <div style={{ fontWeight: 600, fontSize: 14 }}>松开鼠标，通过 SFTP 递归上传到远端目录</div>
+            <div style={{ fontWeight: 600, fontSize: 14 }}>松开鼠标，选择远端目标目录后上传</div>
             <div style={{ fontSize: 12, color: "var(--text-muted)", fontFamily: "var(--font-mono)" }}>
-              {cwd}
+              默认位置：{cwd}
             </div>
           </div>
         </div>
+      )}
+
+      {pendingUploadPaths && terminalKind === "ssh" && (
+        <RemoteUploadTargetModal
+          sessionId={sessionId}
+          initialDir={cwd}
+          homeDir={homeDir}
+          localPaths={pendingUploadPaths}
+          onConfirm={async (targetDir) => {
+            const paths = pendingUploadPaths;
+            setPendingUploadPaths(null);
+            cwdRef.current = targetDir;
+            setCwd(targetDir);
+            try {
+              const queued = await api.enqueueUploadPaths(sessionId, paths, targetDir);
+              pushToast(
+                queued.length > 0
+                  ? `已通过 SFTP 加入 ${queued.length} 个上传任务到 ${targetDir}`
+                  : `已在远端 ${targetDir} 创建空文件夹`,
+                "success"
+              );
+            } catch (err) {
+              pushToast(`拖放上传失败：${String(err)}`, "error");
+            }
+          }}
+          onCancel={() => setPendingUploadPaths(null)}
+        />
       )}
 
       {toasts.length > 0 && (

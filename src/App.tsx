@@ -35,6 +35,7 @@ import { FilePane } from "./components/FilePane";
 import { HostKeyModal } from "./components/HostKeyModal";
 import { KnownHostsModal } from "./components/KnownHostsModal";
 import { MonitorPanel, type CpuTrendPoint } from "./components/MonitorPanel";
+import { RemoteUploadTargetModal } from "./components/RemoteUploadTargetModal";
 import { SiteModal } from "./components/SiteModal";
 import { SiteSidebar } from "./components/SiteSidebar";
 import { SshConfigImportModal } from "./components/SshConfigImportModal";
@@ -207,6 +208,15 @@ export default function App() {
   localPathRef.current = localPath;
   const activeSupportsShellRef = useRef<boolean>(Boolean(activeSession?.supportsShell));
   activeSupportsShellRef.current = Boolean(activeSession?.supportsShell);
+  const activeHomeDirRef = useRef<string | null>(activeSession?.homeDir ?? null);
+  activeHomeDirRef.current = activeSession?.homeDir ?? null;
+  const lastUploadDirBySessionRef = useRef<Record<string, string>>({});
+  const [pendingUpload, setPendingUpload] = useState<{
+    sessionId: string;
+    localPaths: string[];
+    initialDir: string;
+    homeDir?: string | null;
+  } | null>(null);
   const localListSeqRef = useRef(0);
   const remoteListSeqRef = useRef(0);
 
@@ -526,24 +536,23 @@ export default function App() {
           } else if (payload.type === "drop") {
             setOsDragOver(false);
             const sid = activeSessionIdRef.current;
-            const targetDir = remotePathRef.current;
             if (!sid) {
               pushToast("请先连接远程站点，再拖入文件或文件夹上传", "error");
               return;
             }
             if (payload.paths.length === 0) return;
-            try {
-              const queued = await api.enqueueUploadPaths(sid, payload.paths, targetDir);
-              if (queued.length > 0) {
-                setTransferOpen(true);
-                pushToast(`已扫描并加入 ${queued.length} 个上传任务`, "success");
-              } else {
-                await loadRemoteDir(sid, targetDir);
-                pushToast("已在远程创建空文件夹", "success");
-              }
-            } catch (err) {
-              pushToast(String(err), "error");
-            }
+            const remembered = lastUploadDirBySessionRef.current[sid];
+            const cur = remotePathRef.current;
+            const initialDir =
+              cur && cur !== "/"
+                ? cur
+                : remembered || activeHomeDirRef.current || cur || "/";
+            setPendingUpload({
+              sessionId: sid,
+              localPaths: payload.paths,
+              initialDir,
+              homeDir: activeHomeDirRef.current,
+            });
           }
         });
         if (disposed) {
@@ -726,26 +735,48 @@ export default function App() {
     }
   };
 
-  // 文件与文件夹递归上传/下载调度
-  const handleUploadEntry = async (entry: FileEntry) => {
-    if (!activeSession) return;
+  // 统一弹出远程上传目录选择窗，确保每次上传前由用户明确确认目标目录
+  const requestUploadWithTarget = (sessionId: string, localPaths: string[]) => {
+    if (localPaths.length === 0) return;
+    const remembered = lastUploadDirBySessionRef.current[sessionId];
+    const initialDir =
+      remotePath && remotePath !== "/"
+        ? remotePath
+        : remembered || activeSession?.homeDir || remotePath || "/";
+    setPendingUpload({
+      sessionId,
+      localPaths,
+      initialDir,
+      homeDir: activeSession?.homeDir ?? null,
+    });
+  };
+
+  const handleConfirmUploadTarget = async (targetDir: string) => {
+    const req = pendingUpload;
+    setPendingUpload(null);
+    if (!req) return;
+    lastUploadDirBySessionRef.current[req.sessionId] = targetDir;
     try {
-      const queued = await api.enqueueUpload(activeSession.sessionId, entry.path, remotePath);
+      const queued = await api.enqueueUploadPaths(req.sessionId, req.localPaths, targetDir);
       if (queued.length > 0) {
         setTransferOpen(true);
-        pushToast(
-          entry.isDir
-            ? `已递归加入文件夹「${entry.name}」共 ${queued.length} 个文件上传`
-            : `已加入上传队列：${entry.name}`,
-          "success"
-        );
-      } else if (entry.isDir) {
-        await loadRemoteDir(activeSession.sessionId, remotePath);
-        pushToast(`已在远程创建空文件夹「${entry.name}」`, "success");
+        pushToast(`已加入 ${queued.length} 个上传任务到 ${targetDir}`, "success");
+      } else {
+        await loadRemoteDir(req.sessionId, targetDir);
+        pushToast(`已在远程 ${targetDir} 创建空文件夹`, "success");
+      }
+      if (activeSessionIdRef.current === req.sessionId && targetDir !== remotePathRef.current) {
+        void loadRemoteDir(req.sessionId, targetDir, { silent: true });
       }
     } catch (err) {
       pushToast(String(err), "error");
     }
+  };
+
+  // 文件与文件夹递归上传/下载调度
+  const handleUploadEntry = async (entry: FileEntry) => {
+    if (!activeSession) return;
+    requestUploadWithTarget(activeSession.sessionId, [entry.path]);
   };
 
   const handleDownloadEntry = async (entry: FileEntry, askLocation = true) => {
@@ -813,13 +844,7 @@ export default function App() {
     const picked = await open({ multiple: true, title: "选择要上传的文件" });
     if (!picked) return;
     const paths = Array.isArray(picked) ? picked : [picked];
-    try {
-      const queued = await api.enqueueUploadPaths(activeSession.sessionId, paths, remotePath);
-      setTransferOpen(true);
-      pushToast(`已加入 ${queued.length} 个文件上传任务`, "success");
-    } catch (err) {
-      pushToast(String(err), "error");
-    }
+    requestUploadWithTarget(activeSession.sessionId, paths);
   };
 
   const handleUploadFolderFromPicker = async () => {
@@ -831,18 +856,7 @@ export default function App() {
     });
     if (!picked) return;
     const paths = Array.isArray(picked) ? picked : [picked];
-    try {
-      const queued = await api.enqueueUploadPaths(activeSession.sessionId, paths, remotePath);
-      if (queued.length > 0) {
-        setTransferOpen(true);
-        pushToast(`已递归扫描并加入 ${queued.length} 个上传任务`, "success");
-      } else {
-        await loadRemoteDir(activeSession.sessionId, remotePath);
-        pushToast("已在远程创建所选空文件夹", "success");
-      }
-    } catch (err) {
-      pushToast(String(err), "error");
-    }
+    requestUploadWithTarget(activeSession.sessionId, paths);
   };
 
   // 远程文件系统操作（新建目录、重命名、删除、修改权限、在线编辑）
@@ -1712,6 +1726,17 @@ export default function App() {
 
       {dialog && (
         <DialogModal dialog={dialog} onClose={() => setDialog(null)} />
+      )}
+
+      {pendingUpload && (
+        <RemoteUploadTargetModal
+          sessionId={pendingUpload.sessionId}
+          initialDir={pendingUpload.initialDir}
+          homeDir={pendingUpload.homeDir}
+          localPaths={pendingUpload.localPaths}
+          onConfirm={(dir) => void handleConfirmUploadTarget(dir)}
+          onCancel={() => setPendingUpload(null)}
+        />
       )}
 
       {toasts.length > 0 && (

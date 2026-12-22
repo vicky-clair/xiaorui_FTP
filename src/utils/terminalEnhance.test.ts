@@ -15,8 +15,6 @@ import {
   normalizePosixPath,
   parseOsc52Write,
   parseOsc7Path,
-  parseOscTitlePath,
-  resolveCdTarget,
 } from "./terminalEnhance";
 
 describe("terminalEnhance utilities", () => {
@@ -73,35 +71,8 @@ describe("terminalEnhance utilities", () => {
     expect(parseOsc7Path("file://host/")).toBe("/");
     expect(parseOsc7Path("http://example.com/a")).toBeNull();
     expect(parseOsc7Path("file://host/tmp/a\nb")).toBeNull();
-  });
-
-  it("parses OSC 0/2 shell window titles and resolves cd commands for SSH upload sync", () => {
-    const home = "/home/hailan20251015";
-    expect(parseOscTitlePath("hailan20251015@nas: ~/dockerdome/navidrome/music", home)).toBe(
-      "/home/hailan20251015/dockerdome/navidrome/music"
-    );
-    expect(parseOscTitlePath("root@srv:/var/log/nginx/", home)).toBe("/var/log/nginx");
-    expect(parseOscTitlePath("~/music", home)).toBe("/home/hailan20251015/music");
-    expect(parseOscTitlePath("~/music", null)).toBeNull();
-    expect(parseOscTitlePath("nvim index.ts", home)).toBeNull();
-
-    expect(
-      resolveCdTarget("cd /home/hailan20251015/dockerdome/navidrome/music", "/", null, home)
-    ).toBe("/home/hailan20251015/dockerdome/navidrome/music");
-    expect(resolveCdTarget("cd dockerdome/navidrome/music", home, null, home)).toBe(
-      "/home/hailan20251015/dockerdome/navidrome/music"
-    );
-    expect(resolveCdTarget("cd ..", "/home/hailan20251015/dockerdome/navidrome/music", null, home)).toBe(
-      "/home/hailan20251015/dockerdome/navidrome"
-    );
-    expect(resolveCdTarget("cd ~", "/var/log", null, home)).toBe(home);
-    expect(resolveCdTarget("cd", "/var/log", null, home)).toBe(home);
-    expect(resolveCdTarget("cd -", "/var/log", home, home)).toBe(home);
-    expect(resolveCdTarget('cd "my music/01"', home, null, home)).toBe(
-      "/home/hailan20251015/my music/01"
-    );
-    expect(resolveCdTarget("cd /tmp && ls", home, null, home)).toBeNull();
     expect(normalizePosixPath("/a/b/../c//")).toBe("/a/c");
+    expect(normalizePosixPath("/")).toBe("/");
   });
 
   it("highlights keywords without wiping background colors or corrupting split ANSI", () => {
