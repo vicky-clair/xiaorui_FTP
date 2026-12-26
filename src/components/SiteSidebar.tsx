@@ -18,6 +18,7 @@ import {
   Upload,
 } from "lucide-react";
 import { PROTOCOL_META, type SiteConfig } from "../types";
+import { useI18n } from "../utils/i18n";
 
 interface SiteSidebarProps {
   sites: SiteConfig[];
@@ -48,6 +49,7 @@ export const SiteSidebar: React.FC<SiteSidebarProps> = ({
   onOpenKnownHosts,
   onOpenAuditLogs,
 }) => {
+  const { t } = useI18n();
   const [query, setQuery] = useState("");
 
   /** 按搜索词过滤并按分组名称归类站点 */
@@ -65,13 +67,13 @@ export const SiteSidebar: React.FC<SiteSidebarProps> = ({
 
     const map = new Map<string, SiteConfig[]>();
     for (const s of filtered) {
-      const g = s.group || "默认分组";
+      const g = s.group || t("sidebar.defaultGroup");
       const list = map.get(g) ?? [];
       list.push(s);
       map.set(g, list);
     }
     return Array.from(map.entries());
-  }, [sites, query]);
+  }, [sites, query, t]);
 
   return (
     <aside className="sidebar">
@@ -81,7 +83,7 @@ export const SiteSidebar: React.FC<SiteSidebarProps> = ({
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="搜索站点、主机或协议..."
+            placeholder={t("sidebar.searchPlaceholder")}
           />
         </div>
       </div>
@@ -96,9 +98,7 @@ export const SiteSidebar: React.FC<SiteSidebarProps> = ({
               fontSize: 12,
             }}
           >
-            {sites.length === 0
-              ? "暂无已保存站点，点击右上角「新建站点」添加。"
-              : "没有匹配的站点"}
+            {sites.length === 0 ? t("sidebar.empty") : t("sidebar.noMatch")}
           </div>
         ) : (
           grouped.map(([group, list]) => (
@@ -129,9 +129,11 @@ export const SiteSidebar: React.FC<SiteSidebarProps> = ({
                           <span className="status-dot online" title="当前已连接" />
                         )}
                         <span className="site-item-name-text">
-                          {isBusy ? `连接中... ${site.name}` : site.name}
+                          {isBusy ? `${t("sidebar.connectingPrefix")} ${site.name}` : site.name}
                         </span>
-                        {site.jumpHost && <span className="site-jump-tag">跳板</span>}
+                        {site.jumpHost && (
+                          <span className="site-jump-tag">{t("sidebar.jumpTag")}</span>
+                        )}
                       </div>
                       <div className="site-item-sub">
                         {site.protocol === "s3"
@@ -146,7 +148,7 @@ export const SiteSidebar: React.FC<SiteSidebarProps> = ({
                       <button
                         className="icon-btn"
                         style={{ width: 24, height: 24 }}
-                        title="编辑站点"
+                        title={t("sidebar.editSite")}
                         onClick={() => onEdit(site)}
                       >
                         <Pencil size={13} />
@@ -154,7 +156,7 @@ export const SiteSidebar: React.FC<SiteSidebarProps> = ({
                       <button
                         className="icon-btn btn-danger"
                         style={{ width: 24, height: 24 }}
-                        title="删除站点"
+                        title={t("sidebar.deleteSite")}
                         onClick={() => onDelete(site)}
                       >
                         <Trash2 size={13} />
@@ -169,39 +171,39 @@ export const SiteSidebar: React.FC<SiteSidebarProps> = ({
       </div>
 
       <div className="sidebar-footer-grid">
-        <button type="button" className="btn-tool" onClick={onImport} title="从 JSON 文件导入站点配置">
+        <button type="button" className="btn-tool" onClick={onImport} title={t("sidebar.import")}>
           <Upload size={12} />
-          导入
+          {t("sidebar.import")}
         </button>
-        <button type="button" className="btn-tool" onClick={onExport} title="导出站点备份为 JSON（不含敏感密钥）">
+        <button type="button" className="btn-tool" onClick={onExport} title={t("sidebar.backup")}>
           <Download size={12} />
-          备份
+          {t("sidebar.backup")}
         </button>
         <button
           type="button"
           className="btn-tool"
           onClick={onImportSshConfig}
-          title="一键解析并导入本机 ~/.ssh/config 主机配置"
+          title={t("sidebar.sshConfig")}
         >
           <FileCode2 size={12} />
-          SSH配置
+          {t("sidebar.sshConfig")}
         </button>
         <button
           type="button"
           className="btn-tool"
           onClick={onOpenSshKeys}
-          title="管理本地 ~/.ssh 密钥、生成 Ed25519 并一键部署公钥到远端"
+          title={t("sidebar.keys")}
         >
           <KeyRound size={12} />
-          密钥
+          {t("sidebar.keys")}
         </button>
-        <button type="button" className="btn-tool" onClick={onOpenKnownHosts} title="管理 SSH 已知主机公钥指纹">
+        <button type="button" className="btn-tool" onClick={onOpenKnownHosts} title={t("sidebar.hosts")}>
           <ShieldCheck size={12} />
-          主机
+          {t("sidebar.hosts")}
         </button>
-        <button type="button" className="btn-tool" onClick={onOpenAuditLogs} title="查看本地脱敏安全审计日志">
+        <button type="button" className="btn-tool" onClick={onOpenAuditLogs} title={t("sidebar.logs")}>
           <FileClock size={12} />
-          日志
+          {t("sidebar.logs")}
         </button>
       </div>
     </aside>

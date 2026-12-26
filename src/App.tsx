@@ -40,6 +40,7 @@ import { SiteModal } from "./components/SiteModal";
 import { SiteSidebar } from "./components/SiteSidebar";
 import { SshConfigImportModal } from "./components/SshConfigImportModal";
 import { SshKeyManagerModal } from "./components/SshKeyManagerModal";
+import { SubscriptionModal } from "./components/SubscriptionModal";
 import { TerminalDrawer, type TerminalCommandRequest } from "./components/TerminalDrawer";
 import { TopBar } from "./components/TopBar";
 import { TransferDrawer } from "./components/TransferDrawer";
@@ -49,11 +50,20 @@ import {
   parseHostKeyError,
   type HostKeyPrompt,
 } from "./utils/security";
-import { applyAppTheme, loadSavedAppThemeId, type AppThemeId } from "./utils/themes";
+import {
+  FREE_MAX_CONCURRENT_SESSIONS,
+  hasProAccess,
+  isFreeProtocol,
+  isFreeTheme,
+  type ProFeatureKey,
+} from "./utils/entitlement";
+import { applyAppLocale, useI18n } from "./utils/i18n";
+import { applyAppTheme, getAppTheme, loadSavedAppThemeId, type AppThemeId } from "./utils/themes";
 import {
   formatBytes,
   PROTOCOL_META,
   type FileEntry,
+  type LicenseStatus,
   type LocalRoot,
   type Protocol,
   type ServerMetrics,
@@ -70,6 +80,7 @@ interface Toast {
 }
 
 export default function App() {
+  const { locale, t } = useI18n();
   const [themeId, setThemeId] = useState<AppThemeId>(() => {
     try {
       if (localStorage.getItem("xiaorui_ftp_app_theme")) return loadSavedAppThemeId();
@@ -78,6 +89,8 @@ export default function App() {
     }
     return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
   });
+  const [license, setLicense] = useState<LicenseStatus | null>(null);
+  const [subscriptionOpen, setSubscriptionOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [showLocalPane, setShowLocalPane] = useState(true);
   const [showRemotePane, setShowRemotePane] = useState(true);
@@ -207,6 +220,10 @@ export default function App() {
   useEffect(() => {
     applyAppTheme(themeId);
   }, [themeId]);
+
+  useEffect(() => {
+    applyAppLocale(locale, false);
+  }, [locale]);
 
   const activeSession = sessions.find((s) => s.sessionId === activeSessionId) ?? null;
   activeSessionIdRef.current = activeSessionId;
@@ -357,6 +374,35 @@ export default function App() {
     [pushToast]
   );
 
+  /** 方案 A 权益校验：7 天试用期与 Pro 订阅全放行，到期后对 Pro 高阶功能弹出温和订阅引导 */
+  const requirePro = useCallback(
+    (feature: ProFeatureKey): boolean => {
+      if (hasProAccess(license)) return true;
+      setSubscriptionOpen(true);
+      const msgKey =
+        feature === "multi_session"
+          ? "license.proGateMultiSession"
+          : feature === "advanced_protocol"
+            ? "license.proGateProtocol"
+            : feature === "proxy_jump"
+              ? "license.proGateJump"
+              : feature === "pro_theme"
+                ? "license.proGateTheme"
+                : "license.proGateFeature";
+      pushToast(t(msgKey), "info");
+      return false;
+    },
+    [license, pushToast, t]
+  );
+
+  const handleSelectTheme = useCallback(
+    (nextId: AppThemeId) => {
+      if (!isFreeTheme(nextId) && !requirePro("pro_theme")) return;
+      setThemeId(nextId);
+    },
+    [requirePro]
+  );
+
   /** 将当前终端（SSH 或本地终端）弹出为独立原生操作系统窗口 */
   const handlePopOutTerminal = async () => {
     if (terminalMode === "local") {
@@ -371,6 +417,7 @@ export default function App() {
       return;
     }
     if (!activeSession?.supportsShell) return;
+    if (!requirePro("popout_terminal")) return;
     try {
       await api.openTerminalWindow(activeSession.sessionId, remotePath);
       setTerminalOpen(false);
@@ -475,18 +522,27 @@ export default function App() {
 
     (async () => {
       try {
-        const [siteList, roots, home, existingTransfers, appSettings] = await Promise.all([
+        const [siteList, roots, home, existingTransfers, appSettings, licStatus] = await Promise.all([
           api.listSites(),
           api.localListRoots(),
           api.localHomeDir(),
           api.listTransfers(),
           api.getAppSettings().catch(() => ({ minimizeToTray: true })),
+          api.getLicenseStatus().catch(() => null),
         ]);
         if (disposed) return;
         setSites(siteList);
         setLocalRoots(roots);
         setTransfers(existingTransfers);
         setMinimizeToTray(appSettings.minimizeToTray);
+        if (licStatus) {
+          setLicense(licStatus);
+          if (!licStatus.active) {
+            setThemeId((prev) =>
+              isFreeTheme(prev) ? prev : getAppTheme(prev).mode === "dark" ? "dark" : "light"
+            );
+          }
+        }
         await loadLocalDir(home);
       } catch (err) {
         if (!disposed) {
@@ -609,6 +665,10 @@ export default function App() {
   );
 
   const handleQuickConnect = async (uri: string) => {
+    const lower = uri.trim().toLowerCase();
+    if (!lower.startsWith("sftp://") && !requirePro("advanced_protocol")) return;
+    if (lower.includes("jump=") && !requirePro("proxy_jump")) return;
+    if (sessions.length >= FREE_MAX_CONCURRENT_SESSIONS && !requirePro("multi_session")) return;
     setConnecting(true);
     try {
       const sess = await api.quickConnectUri(uri);
@@ -622,6 +682,15 @@ export default function App() {
   };
 
   const handleConnectSite = async (site: SiteConfig) => {
+    if (!isFreeProtocol(site.protocol) && !requirePro("advanced_protocol")) return;
+    if (site.jumpHost?.trim() && !requirePro("proxy_jump")) return;
+    if (
+      sessions.length >= FREE_MAX_CONCURRENT_SESSIONS &&
+      !sessions.some((s) => s.siteId === site.id) &&
+      !requirePro("multi_session")
+    ) {
+      return;
+    }
     setConnectingSiteId(site.id);
     try {
       const sess = await api.connectSavedSite(site.id);
@@ -940,6 +1009,7 @@ export default function App() {
 
   const handleOpenEditor = async (entry: FileEntry) => {
     if (!activeSession) return;
+    if (!requirePro("online_editor")) return;
     try {
       const text = await api.remoteReadText(activeSession.sessionId, entry.path);
       setEditor({ path: entry.path, content: text });
@@ -1086,9 +1156,16 @@ export default function App() {
           setShowRemotePane(true);
         }}
         monitorOpen={monitorOpen}
-        onToggleMonitor={() => setMonitorOpen((v) => !v)}
+        onToggleMonitor={() => {
+          if (!monitorOpen && activeSession?.supportsShell && !requirePro("remote_monitor")) {
+            return;
+          }
+          setMonitorOpen((v) => !v);
+        }}
         themeId={themeId}
-        onSelectTheme={setThemeId}
+        onSelectTheme={handleSelectTheme}
+        license={license}
+        onOpenSubscription={() => setSubscriptionOpen(true)}
         transferOpen={transferOpen}
         activeTransferCount={activeTransferCount}
         onToggleTransfers={() => {
@@ -1144,8 +1221,12 @@ export default function App() {
             onDelete={handleDeleteSite}
             onExport={handleExportSites}
             onImport={handleImportSites}
-            onImportSshConfig={() => setSshConfigImportOpen(true)}
-            onOpenSshKeys={() => setSshKeysOpen(true)}
+            onImportSshConfig={() => {
+              if (requirePro("ssh_keys_config")) setSshConfigImportOpen(true);
+            }}
+            onOpenSshKeys={() => {
+              if (requirePro("ssh_keys_config")) setSshKeysOpen(true);
+            }}
             onOpenKnownHosts={() => setKnownHostsOpen(true)}
             onOpenAuditLogs={() => setAuditLogsOpen(true)}
           />
@@ -1208,7 +1289,7 @@ export default function App() {
             {showLocalPane && (
               <FilePane
                 mode="local"
-                title="本地"
+                title={t("pane.localTitle")}
                 currentPath={localPath}
                 entries={localEntries}
                 loading={localLoading}
@@ -1269,12 +1350,14 @@ export default function App() {
             ) : (
               <section className="pane">
                 <div className="empty-state">
-                  <div className="brand-mark" style={{ width: 48, height: 48, borderRadius: 13 }}>
-                    <Server size={24} />
-                  </div>
-                  <div className="empty-title">极简、安全的现代文件传输工作台</div>
+                  <img
+                    src="/app-icon.png"
+                    alt={t("app.fullName")}
+                    style={{ width: 56, height: 56, borderRadius: 14, boxShadow: "var(--shadow-sm)" }}
+                  />
+                  <div className="empty-title">{t("app.fullName")}</div>
                   <p className="empty-desc">
-                    选择一种协议快速新建连接，或按 <kbd className="kbd-hint">Ctrl K</kbd> 在顶部直连栏输入 URI 一键连接。纯 Rust 原生 x64 引擎，零 OpenSSL 依赖。
+                    {t("app.tagline")} · {t("app.welcomeDesc")}
                   </p>
 
                   <div className="quick-proto-grid">
@@ -1290,8 +1373,8 @@ export default function App() {
                       >
                         <Lock size={17} />
                       </div>
-                      <h4>SFTP / SSH 终端</h4>
-                      <p>Ed25519 · ProxyJump 跳板机 · TOFU 指纹校验</p>
+                      <h4>{t("proto.sftpTitle")}</h4>
+                      <p>{t("proto.sftpDesc")}</p>
                     </button>
 
                     <button
@@ -1306,8 +1389,8 @@ export default function App() {
                       >
                         <Cloud size={17} />
                       </div>
-                      <h4>S3 兼容对象存储</h4>
-                      <p>AWS S3 · 阿里云 OSS · 腾讯云 COS · MinIO · R2</p>
+                      <h4>{t("proto.s3Title")}</h4>
+                      <p>{t("proto.s3Desc")}</p>
                     </button>
 
                     <button
@@ -1326,8 +1409,8 @@ export default function App() {
                       >
                         <Server size={17} />
                       </div>
-                      <h4>FTPS / FTP</h4>
-                      <p>纯 Rust TLS 1.2 / TLS 1.3 现代加密传输</p>
+                      <h4>{t("proto.ftpsTitle")}</h4>
+                      <p>{t("proto.ftpsDesc")}</p>
                     </button>
 
                     <button
@@ -1342,19 +1425,19 @@ export default function App() {
                       >
                         <Globe size={17} />
                       </div>
-                      <h4>WebDAV / 网盘</h4>
-                      <p>Nextcloud · Alist · 群晖 NAS · Bearer Token</p>
+                      <h4>{t("proto.webdavTitle")}</h4>
+                      <p>{t("proto.webdavDesc")}</p>
                     </button>
                   </div>
 
                   <div className="empty-tips">
                     <span className="empty-tip-pill">
                       <ShieldCheck size={12} color="var(--success)" />
-                      系统原生凭据库托管
+                      {t("app.tipKeyring")}
                     </span>
                     <span className="empty-tip-pill">
                       <Sparkles size={12} color="var(--accent)" />
-                      支持系统文件夹拖放递归上传
+                      {t("app.tipDragDrop")}
                     </span>
                   </div>
                 </div>
@@ -1744,6 +1827,18 @@ export default function App() {
           localPaths={pendingUpload.localPaths}
           onConfirm={(dir) => void handleConfirmUploadTarget(dir)}
           onCancel={() => setPendingUpload(null)}
+        />
+      )}
+
+      {subscriptionOpen && (
+        <SubscriptionModal
+          license={license}
+          onRefresh={async () => {
+            const st = await api.refreshStoreLicense();
+            setLicense(st);
+          }}
+          onNotify={pushToast}
+          onClose={() => setSubscriptionOpen(false)}
         />
       )}
 

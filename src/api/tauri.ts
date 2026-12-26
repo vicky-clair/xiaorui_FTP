@@ -12,6 +12,7 @@ import type {
   AuditEntry,
   FileEntry,
   KnownHostEntry,
+  LicenseStatus,
   LocalRoot,
   LocalShellOption,
   LocalTerminalDefaults,
@@ -61,6 +62,8 @@ export const api = {
   getAppSettings: () => invoke<AppSettings>("get_app_settings"),
   setMinimizeToTray: (enabled: boolean) =>
     invoke<AppSettings>("set_minimize_to_tray", { enabled }),
+  getLicenseStatus: () => invoke<LicenseStatus>("get_license_status"),
+  refreshStoreLicense: () => invoke<LicenseStatus>("refresh_store_license"),
 
   // ---------------- 会话连接管理 ----------------
   connectSavedSite: (

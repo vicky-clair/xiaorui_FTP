@@ -8,6 +8,7 @@
 import React from "react";
 import { ArrowDown, ArrowUp, Trash2, X } from "lucide-react";
 import { formatBytes, type TransferTask } from "../types";
+import { useI18n } from "../utils/i18n";
 
 interface TransferDrawerProps {
   tasks: TransferTask[];
@@ -16,21 +17,20 @@ interface TransferDrawerProps {
   onClose: () => void;
 }
 
-/** 传输状态中文展示映射 */
-const STATUS_LABEL: Record<TransferTask["status"], string> = {
-  queued: "排队中",
-  running: "传输中",
-  completed: "已完成",
-  failed: "失败",
-  cancelled: "已取消",
-};
-
 export const TransferDrawer: React.FC<TransferDrawerProps> = ({
   tasks,
   onCancel,
   onClearFinished,
   onClose,
 }) => {
+  const { t } = useI18n();
+  const statusLabel: Record<TransferTask["status"], string> = {
+    queued: t("transfer.statusQueued"),
+    running: t("transfer.statusRunning"),
+    completed: t("transfer.statusCompleted"),
+    failed: t("transfer.statusFailed"),
+    cancelled: t("transfer.statusCancelled"),
+  };
   const activeCount = tasks.filter(
     (t) => t.status === "running" || t.status === "queued"
   ).length;
@@ -39,19 +39,19 @@ export const TransferDrawer: React.FC<TransferDrawerProps> = ({
   return (
     <div className="bottom-drawer">
       <div className="drawer-header">
-        <span>传输队列</span>
+        <span>{t("transfer.title")}</span>
         <span className={`drawer-pill ${activeCount > 0 ? "active" : ""}`}>
-          进行中 {activeCount}
+          {t("transfer.active", { count: activeCount })}
         </span>
-        <span className="drawer-pill">已完成 {doneCount}</span>
+        <span className="drawer-pill">{t("transfer.done", { count: doneCount })}</span>
         <div style={{ marginLeft: "auto", display: "flex", gap: 6 }}>
           <button type="button" className="btn-tool btn-tool-xs" onClick={onClearFinished}>
             <Trash2 size={12} />
-            清除已结束
+            {t("transfer.clearFinished")}
           </button>
           <button type="button" className="btn-tool btn-tool-xs" onClick={onClose}>
             <X size={12} />
-            关闭
+            {t("transfer.close")}
           </button>
         </div>
       </div>
@@ -59,28 +59,28 @@ export const TransferDrawer: React.FC<TransferDrawerProps> = ({
       <div className="drawer-body">
         {tasks.length === 0 ? (
           <div style={{ padding: "28px 0", textAlign: "center", color: "var(--text-muted)" }}>
-            暂无传输任务。点击上传/下载按钮或直接拖入文件/文件夹即可开始并发传输。
+            {t("transfer.empty")}
           </div>
         ) : (
-          tasks.map((t) => {
+          tasks.map((task) => {
             const pct =
-              t.status === "completed"
+              task.status === "completed"
                 ? 100
-                : t.totalBytes > 0
-                  ? Math.min(100, Math.round((t.transferredBytes / t.totalBytes) * 100))
+                : task.totalBytes > 0
+                  ? Math.min(100, Math.round((task.transferredBytes / task.totalBytes) * 100))
                   : 0;
 
             return (
-              <div key={t.id} className="transfer-row">
+              <div key={task.id} className="transfer-row">
                 <span
                   style={{
-                    color: t.direction === "upload" ? "var(--accent)" : "var(--success)",
+                    color: task.direction === "upload" ? "var(--accent)" : "var(--success)",
                     display: "grid",
                     placeItems: "center",
                   }}
-                  title={t.direction === "upload" ? "上传" : "下载"}
+                  title={task.direction === "upload" ? t("transfer.upload") : t("transfer.download")}
                 >
-                  {t.direction === "upload" ? <ArrowUp size={15} /> : <ArrowDown size={15} />}
+                  {task.direction === "upload" ? <ArrowUp size={15} /> : <ArrowDown size={15} />}
                 </span>
 
                 <div style={{ minWidth: 0 }}>
@@ -91,19 +91,19 @@ export const TransferDrawer: React.FC<TransferDrawerProps> = ({
                       textOverflow: "ellipsis",
                       whiteSpace: "nowrap",
                     }}
-                    title={`${t.localPath} ↔ ${t.remotePath}`}
+                    title={`${task.localPath} ↔ ${task.remotePath}`}
                   >
-                    {t.fileName}
+                    {task.fileName}
                   </div>
-                  {t.error && (
-                    <div style={{ fontSize: 11, color: "var(--danger)" }}>{t.error}</div>
+                  {task.error && (
+                    <div style={{ fontSize: 11, color: "var(--danger)" }}>{task.error}</div>
                   )}
                 </div>
 
                 <div>
                   <div className="progress-track">
                     <div
-                      className={`progress-fill ${t.status}`}
+                      className={`progress-fill ${task.status}`}
                       style={{ width: `${pct}%` }}
                     />
                   </div>
@@ -113,26 +113,26 @@ export const TransferDrawer: React.FC<TransferDrawerProps> = ({
                   className="tabular-nums"
                   style={{ color: "var(--text-secondary)", textAlign: "right" }}
                 >
-                  {formatBytes(t.transferredBytes)}
-                  {t.totalBytes > 0 ? ` / ${formatBytes(t.totalBytes)}` : ""}
+                  {formatBytes(task.transferredBytes)}
+                  {task.totalBytes > 0 ? ` / ${formatBytes(task.totalBytes)}` : ""}
                 </span>
 
                 <span
                   className="tabular-nums"
                   style={{ color: "var(--text-muted)", textAlign: "right" }}
                 >
-                  {t.status === "running" && t.speedBps > 0
-                    ? `${formatBytes(t.speedBps)}/s`
-                    : STATUS_LABEL[t.status]}
+                  {task.status === "running" && task.speedBps > 0
+                    ? `${formatBytes(task.speedBps)}/s`
+                    : statusLabel[task.status]}
                 </span>
 
                 <div>
-                  {(t.status === "running" || t.status === "queued") && (
+                  {(task.status === "running" || task.status === "queued") && (
                     <button
                       className="icon-btn btn-danger"
                       style={{ width: 24, height: 24 }}
-                      onClick={() => onCancel(t.id)}
-                      title="取消任务"
+                      onClick={() => onCancel(task.id)}
+                      title={t("transfer.cancelTask")}
                     >
                       <X size={13} />
                     </button>

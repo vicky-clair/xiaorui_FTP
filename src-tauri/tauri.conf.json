@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "xiaorui_FTP",
+  "productName": "xiaorui_TermiLink",
   "version": "1.0.0",
   "identifier": "com.xiaorui.ftp",
   "mainBinaryName": "xiaorui_FTP",
@@ -13,7 +13,7 @@
   "app": {
     "windows": [
       {
-        "title": "xiaorui_FTP",
+        "title": "小瑞 TermiLink SSH & SFTP",
         "width": 1280,
         "height": 800,
         "minWidth": 900,
@@ -31,7 +31,7 @@
     "targets": "all",
     "publisher": "xiaorui",
     "copyright": "Copyright (c) 2026 xiaorui",
-    "shortDescription": "xiaorui_FTP - 现代跨平台文件传输与安全运维客户端",
+    "shortDescription": "小瑞 TermiLink SSH & SFTP — 跨平台 SSH 终端与 SFTP 文件传输工作台",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -42,7 +42,7 @@
     "windows": {
       "nsis": {
         "installMode": "both",
-        "languages": ["SimpChinese", "English"]
+        "languages": ["SimpChinese", "TradChinese", "English", "Japanese"]
       }
     },
     "macOS": {

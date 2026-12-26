@@ -283,6 +283,23 @@ export interface AppSettings {
   minimizeToTray: boolean;
 }
 
+/** 7 天免费试用与 Microsoft Store 订阅授权状态 */
+export interface LicenseStatus {
+  plan: "trial" | "monthly" | "yearly";
+  active: boolean;
+  trialExpired: boolean;
+  tampered: boolean;
+  trialStartedAt: number;
+  trialEndsAt: number;
+  trialDaysRemaining: number;
+  subscriptionExpiresAt?: number | null;
+  monthlyPriceCny: number;
+  yearlyPriceCny: number;
+  storeConfigured: boolean;
+  monthlyStoreId: string;
+  yearlyStoreId: string;
+}
+
 /** 远端服务器物理磁盘 / 挂载点信息 */
 export interface RemoteDisk {
   label: string;

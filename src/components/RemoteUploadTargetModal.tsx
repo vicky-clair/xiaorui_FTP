@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import { api } from "../api/tauri";
 import type { FileEntry } from "../types";
+import { useI18n } from "../utils/i18n";
 import { normalizePosixPath } from "../utils/terminalEnhance";
 
 export interface RemoteUploadTargetModalProps {
@@ -53,6 +54,7 @@ export const RemoteUploadTargetModal: React.FC<RemoteUploadTargetModalProps> = (
   onConfirm,
   onCancel,
 }) => {
+  const { t } = useI18n();
   const startDir = useMemo(() => {
     const raw = initialDir?.trim();
     if (raw && raw !== "/") return normalizePosixPath(raw);
@@ -180,7 +182,7 @@ export const RemoteUploadTargetModal: React.FC<RemoteUploadTargetModalProps> = (
         <div className="modal-header">
           <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
             <Upload size={16} color="var(--accent)" />
-            选择远程上传目录
+            {t("upload.modalTitle")}
           </span>
           <button type="button" className="icon-btn" onClick={onCancel} aria-label="关闭">
             <X size={16} />
@@ -203,7 +205,7 @@ export const RemoteUploadTargetModal: React.FC<RemoteUploadTargetModalProps> = (
               }}
               title={localPaths.join("\n")}
             >
-              <span style={{ flexShrink: 0, color: "var(--text-muted)" }}>待上传：</span>
+              <span style={{ flexShrink: 0, color: "var(--text-muted)" }}>{t("upload.pendingLabel")}</span>
               <strong
                 style={{
                   color: "var(--text)",
@@ -248,7 +250,7 @@ export const RemoteUploadTargetModal: React.FC<RemoteUploadTargetModalProps> = (
               aria-label="远程上传目录路径"
             />
             <button type="submit" className="btn btn-ghost" disabled={loading}>
-              跳转
+              {t("upload.jump")}
             </button>
             <button
               type="button"
@@ -282,11 +284,11 @@ export const RemoteUploadTargetModal: React.FC<RemoteUploadTargetModalProps> = (
                 style={{ flex: 1, fontSize: 12.5 }}
                 value={newDirName}
                 onChange={(e) => setNewDirName(e.target.value)}
-                placeholder="输入要新建的子目录名称..."
+                placeholder={t("upload.newDirPlaceholder")}
                 autoFocus
               />
               <button type="submit" className="btn btn-primary">
-                创建并进入
+                {t("upload.createAndEnter")}
               </button>
               <button
                 type="button"
@@ -296,7 +298,7 @@ export const RemoteUploadTargetModal: React.FC<RemoteUploadTargetModalProps> = (
                   setNewDirName("");
                 }}
               >
-                取消
+                {t("upload.cancel")}
               </button>
             </form>
           )}
@@ -316,7 +318,7 @@ export const RemoteUploadTargetModal: React.FC<RemoteUploadTargetModalProps> = (
               }}
             >
               <AlertTriangle size={14} style={{ flexShrink: 0 }} />
-              <span>当前位于根目录 /，普通 Linux 账户通常无写入权限，建议先进入目标子目录。</span>
+              <span>{t("upload.rootWarning")}</span>
             </div>
           )}
 
@@ -358,7 +360,7 @@ export const RemoteUploadTargetModal: React.FC<RemoteUploadTargetModalProps> = (
                 }}
               >
                 <Loader2 size={16} className="spin" />
-                正在加载远端目录...
+                {t("upload.loading")}
               </div>
             ) : dirs.length === 0 ? (
               <div
@@ -371,7 +373,7 @@ export const RemoteUploadTargetModal: React.FC<RemoteUploadTargetModalProps> = (
                   fontSize: 12.5,
                 }}
               >
-                当前目录下没有更多子文件夹，可直接点击下方「上传到此目录」
+                {t("upload.noSubdirs")}
               </div>
             ) : (
               dirs.map((d) => (
@@ -431,14 +433,15 @@ export const RemoteUploadTargetModal: React.FC<RemoteUploadTargetModalProps> = (
             }}
             title={currentDir}
           >
-            目标：{pathInput.trim() || currentDir}
+            {t("upload.targetPrefix")}
+            {pathInput.trim() || currentDir}
           </span>
           <div style={{ display: "flex", gap: 8, flexShrink: 0 }}>
             <button type="button" className="btn btn-ghost" onClick={onCancel}>
-              取消
+              {t("upload.cancel")}
             </button>
             <button type="button" className="btn btn-primary" onClick={handleConfirm}>
-              上传到此目录
+              {t("upload.confirmBtn")}
             </button>
           </div>
         </div>

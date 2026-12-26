@@ -1,8 +1,13 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../api/tauri";
+import { applyAppLocale } from "../utils/i18n";
 import { RemoteUploadTargetModal } from "./RemoteUploadTargetModal";
+
+beforeEach(() => {
+  applyAppLocale("zh-CN");
+});
 
 afterEach(() => {
   cleanup();

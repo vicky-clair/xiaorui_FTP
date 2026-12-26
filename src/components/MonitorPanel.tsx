@@ -27,6 +27,7 @@ import {
   Wifi,
 } from "lucide-react";
 import { formatBytes, type FileEntry, type ServerMetrics } from "../types";
+import { useI18n } from "../utils/i18n";
 
 export interface CpuTrendPoint {
   ts: number;
@@ -90,6 +91,7 @@ export const MonitorPanel: React.FC<MonitorPanelProps> = ({
   onNavigateDisk,
   onClose,
 }) => {
+  const { t } = useI18n();
   const [tab, setTab] = useState<MonitorTab>("overview");
   const [trendWindow, setTrendWindow] = useState<TrendWindow>(300);
 
@@ -165,12 +167,12 @@ export const MonitorPanel: React.FC<MonitorPanelProps> = ({
         : "Linux";
 
   const tabs: { id: MonitorTab; label: string; icon: React.ReactNode }[] = [
-    { id: "overview", label: "综合", icon: <Layers size={12} /> },
-    { id: "cpu", label: "处理器", icon: <Cpu size={12} /> },
-    { id: "gpu", label: "显卡", icon: <Monitor size={12} /> },
-    { id: "memory", label: "内存", icon: <MemoryStick size={12} /> },
-    { id: "disk", label: "磁盘", icon: <HardDrive size={12} /> },
-    { id: "network", label: "网络", icon: <Wifi size={12} /> },
+    { id: "overview", label: t("monitor.tabOverview"), icon: <Layers size={12} /> },
+    { id: "cpu", label: t("monitor.tabCpu"), icon: <Cpu size={12} /> },
+    { id: "gpu", label: t("monitor.tabGpu"), icon: <Monitor size={12} /> },
+    { id: "memory", label: t("monitor.tabMemory"), icon: <MemoryStick size={12} /> },
+    { id: "disk", label: t("monitor.tabDisk"), icon: <HardDrive size={12} /> },
+    { id: "network", label: t("monitor.tabNetwork"), icon: <Wifi size={12} /> },
   ];
 
   return (
@@ -180,7 +182,7 @@ export const MonitorPanel: React.FC<MonitorPanelProps> = ({
         <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
           <Activity size={14} color="var(--accent)" />
           <span style={{ fontWeight: 650, fontSize: 12.5 }}>
-            {mode === "remote" ? "远端系统监控" : "本机系统监控"}
+            {mode === "remote" ? t("monitor.remoteTitle") : t("monitor.localTitle")}
           </span>
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
@@ -188,19 +190,19 @@ export const MonitorPanel: React.FC<MonitorPanelProps> = ({
             type="button"
             className="btn-tool btn-tool-xs"
             onClick={onRefresh}
-            title="立即刷新系统监控指标"
+            title={t("pane.refresh")}
           >
             <RefreshCw size={11} className={loading ? "spin" : ""} />
-            刷新
+            {t("pane.refresh")}
           </button>
           <button
             type="button"
             className="btn-tool btn-tool-xs"
             onClick={onClose}
-            title="收起系统监控栏"
+            title={t("common.close")}
           >
             <PanelRightClose size={12} />
-            收起
+            {t("common.close")}
           </button>
         </div>
       </div>

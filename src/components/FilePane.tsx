@@ -40,6 +40,7 @@ import {
 } from "lucide-react";
 import { formatBytes, formatTime, type FileEntry, type LocalRoot, type RemoteDisk } from "../types";
 import { writeClipboardText } from "../utils/clipboard";
+import { useI18n } from "../utils/i18n";
 
 interface FilePaneProps {
   mode: "local" | "remote";
@@ -231,6 +232,7 @@ export const FilePane: React.FC<FilePaneProps> = ({
   onOpenInTerminal,
   onInsertPathToTerminal,
 }) => {
+  const { t } = useI18n();
   const [pathInput, setPathInput] = useState(currentPath);
   const [editingPath, setEditingPath] = useState(false);
   const [filter, setFilter] = useState("");
@@ -553,20 +555,20 @@ export const FilePane: React.FC<FilePaneProps> = ({
             type="button"
             className="btn-tool btn-tool-xs"
             onClick={onRefresh}
-            title="刷新当前目录 (F5)"
+            title={`${t("pane.refresh")} (F5)`}
           >
             <RefreshCw size={12} className={loading ? "spin" : ""} />
-            刷新
+            {t("pane.refresh")}
           </button>
 
           <button
             type="button"
             className="btn-tool btn-tool-xs"
             onClick={onMkdir}
-            title="在当前目录新建文件夹"
+            title={t("pane.newFolder")}
           >
             <FolderPlus size={13} />
-            新建
+            {t("pane.newFolder")}
           </button>
 
           {mode === "remote" && (
@@ -575,14 +577,10 @@ export const FilePane: React.FC<FilePaneProps> = ({
               className="btn-tool btn-tool-xs"
               disabled={!selectedEntry}
               onClick={() => selectedEntry && onTransfer(selectedEntry)}
-              title={
-                selectedEntry
-                  ? `下载「${selectedEntry.name}」并选择保存位置`
-                  : "先在下方选中文件或文件夹，即可点击下载"
-              }
+              title={t("pane.ctxDownload")}
             >
               <Download size={12} />
-              下载
+              {t("transfer.download")}
             </button>
           )}
 
@@ -591,10 +589,10 @@ export const FilePane: React.FC<FilePaneProps> = ({
               type="button"
               className="btn-tool btn-tool-xs"
               onClick={onUploadFolderFromPicker}
-              title="选择本地文件夹递归上传到当前远程目录"
+              title={t("pane.uploadFolder")}
             >
               <FolderUp size={13} />
-              传目录
+              {t("pane.uploadFolder")}
             </button>
           )}
 
@@ -604,10 +602,10 @@ export const FilePane: React.FC<FilePaneProps> = ({
               className="btn btn-sm btn-primary"
               style={{ height: 24, padding: "0 8px", fontSize: 11.5 }}
               onClick={onUploadFromPicker}
-              title="选择本地文件上传到当前远程目录"
+              title={t("pane.uploadFiles")}
             >
               <Upload size={12} />
-              上传
+              {t("transfer.upload")}
             </button>
           )}
         </div>
@@ -682,12 +680,12 @@ export const FilePane: React.FC<FilePaneProps> = ({
             className="pane-filter"
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
-            placeholder="过滤..."
+            placeholder={t("pane.filterPlaceholder")}
           />
         </div>
 
         <span className="pane-status tabular-nums">
-          {loading ? "加载中..." : `${sortedEntries.length} 项`}
+          {loading ? t("pane.loading") : `${sortedEntries.length}`}
         </span>
       </div>
 
@@ -701,7 +699,7 @@ export const FilePane: React.FC<FilePaneProps> = ({
                   className={`th-sort-btn ${sortKey === "name" ? "active" : ""}`}
                   onClick={() => toggleSort("name")}
                 >
-                  名称 {renderSortIcon("name")}
+                  {t("pane.colName")} {renderSortIcon("name")}
                 </button>
               </th>
               <th style={{ width: "15%" }}>
@@ -710,7 +708,7 @@ export const FilePane: React.FC<FilePaneProps> = ({
                   className={`th-sort-btn ${sortKey === "size" ? "active" : ""}`}
                   onClick={() => toggleSort("size")}
                 >
-                  大小 {renderSortIcon("size")}
+                  {t("pane.colSize")} {renderSortIcon("size")}
                 </button>
               </th>
               <th style={{ width: "22%" }}>
@@ -719,10 +717,10 @@ export const FilePane: React.FC<FilePaneProps> = ({
                   className={`th-sort-btn ${sortKey === "modified" ? "active" : ""}`}
                   onClick={() => toggleSort("modified")}
                 >
-                  修改时间 {renderSortIcon("modified")}
+                  {t("pane.colModified")} {renderSortIcon("modified")}
                 </button>
               </th>
-              <th style={{ width: "18%", textAlign: "right" }}>操作</th>
+              <th style={{ width: "18%", textAlign: "right" }}>{t("pane.colPerms")}</th>
             </tr>
           </thead>
           <tbody>
@@ -737,13 +735,7 @@ export const FilePane: React.FC<FilePaneProps> = ({
                     borderBottom: "none",
                   }}
                 >
-                  {loading
-                    ? "正在读取目录..."
-                    : filter
-                      ? "没有匹配当前过滤条件的文件"
-                      : mode === "remote"
-                        ? "目录为空，可直接从系统拖入文件或文件夹上传"
-                        : "目录为空"}
+                  {loading ? t("pane.loading") : t("pane.emptyDir")}
                 </td>
               </tr>
             ) : (
@@ -876,13 +868,7 @@ export const FilePane: React.FC<FilePaneProps> = ({
               }}
             >
               {mode === "local" ? <Upload size={14} /> : <Download size={14} />}
-              {mode === "local"
-                ? contextMenu.entry.isDir
-                  ? "递归上传文件夹"
-                  : "上传到远程"
-                : contextMenu.entry.isDir
-                  ? "递归下载文件夹..."
-                  : "下载并选择保存位置..."}
+              {mode === "local" ? t("pane.ctxUpload") : t("pane.ctxDownload")}
             </button>
           )}
           {mode === "remote" && !contextMenu.entry.isDir && onEditFile && (
@@ -894,7 +880,7 @@ export const FilePane: React.FC<FilePaneProps> = ({
               }}
             >
               <FileCode2 size={14} />
-              在线查看 / 编辑
+              {t("pane.ctxEdit")}
             </button>
           )}
           {mode === "remote" && supportsChmod && onChmod && (
@@ -906,7 +892,7 @@ export const FilePane: React.FC<FilePaneProps> = ({
               }}
             >
               <Shield size={14} />
-              修改权限 (CHMOD)
+              {t("pane.ctxChmod")}
             </button>
           )}
           {onOpenInTerminal && contextMenu.entry.isDir && (
@@ -918,7 +904,7 @@ export const FilePane: React.FC<FilePaneProps> = ({
               }}
             >
               <Terminal size={14} color="var(--accent)" />
-              {mode === "local" ? "在此目录打开本地终端" : "在此目录打开 SSH 终端"}
+              {t("pane.ctxOpenTerm")}
             </button>
           )}
           {mode === "remote" && onInsertPathToTerminal && (
@@ -930,7 +916,7 @@ export const FilePane: React.FC<FilePaneProps> = ({
               }}
             >
               <Terminal size={14} />
-              将路径插入终端光标
+              {t("pane.ctxCopyPath")}
             </button>
           )}
           <div className="context-menu-sep" />
@@ -942,7 +928,7 @@ export const FilePane: React.FC<FilePaneProps> = ({
             }}
           >
             <Copy size={14} />
-            复制完整路径
+            {t("pane.ctxCopyPath")}
           </button>
           <button
             className="context-menu-item"
@@ -952,7 +938,7 @@ export const FilePane: React.FC<FilePaneProps> = ({
             }}
           >
             <Pencil size={14} />
-            重命名
+            {t("pane.ctxRename")}
           </button>
           <button
             className="context-menu-item danger"
@@ -962,7 +948,7 @@ export const FilePane: React.FC<FilePaneProps> = ({
             }}
           >
             <Trash2 size={14} />
-            删除
+            {t("pane.ctxDelete")}
           </button>
         </div>
       )}

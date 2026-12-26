@@ -7,6 +7,7 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
+import { useI18n } from "../utils/i18n";
 
 export type DialogRequest =
   | {
@@ -33,6 +34,7 @@ interface DialogModalProps {
 }
 
 export const DialogModal: React.FC<DialogModalProps> = ({ dialog, onClose }) => {
+  const { t } = useI18n();
   const [value, setValue] = useState(
     dialog.kind === "prompt" ? (dialog.defaultValue ?? "") : ""
   );
@@ -109,14 +111,14 @@ export const DialogModal: React.FC<DialogModalProps> = ({ dialog, onClose }) => 
 
         <div className="modal-footer">
           <button type="button" className="btn btn-ghost" onClick={handleCancel}>
-            取消
+            {t("common.cancel")}
           </button>
           <button
             type="submit"
             className={`btn ${dialog.kind === "confirm" && dialog.danger ? "btn-danger-solid" : "btn-primary"}`}
             autoFocus={dialog.kind === "confirm"}
           >
-            {dialog.confirmLabel ?? "确定"}
+            {dialog.confirmLabel ?? t("common.confirm")}
           </button>
         </div>
       </form>

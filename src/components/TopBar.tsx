@@ -8,11 +8,12 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
   Activity,
-  ArrowLeftRight,
   Check,
   ChevronDown,
   Columns2,
+  Crown,
   Download,
+  Globe,
   Laptop,
   Palette,
   PanelLeft,
@@ -21,6 +22,9 @@ import {
   Terminal,
   Zap,
 } from "lucide-react";
+import type { LicenseStatus } from "../types";
+import { hasProAccess, isFreeTheme } from "../utils/entitlement";
+import { LOCALE_OPTIONS, useI18n } from "../utils/i18n";
 import { APP_THEMES, getAppTheme, type AppThemeId } from "../utils/themes";
 
 interface TopBarProps {
@@ -35,6 +39,8 @@ interface TopBarProps {
   onToggleMonitor: () => void;
   themeId: AppThemeId;
   onSelectTheme: (themeId: AppThemeId) => void;
+  license: LicenseStatus | null;
+  onOpenSubscription: () => void;
   transferOpen: boolean;
   activeTransferCount: number;
   onToggleTransfers: () => void;
@@ -61,6 +67,8 @@ export const TopBar: React.FC<TopBarProps> = ({
   onToggleMonitor,
   themeId,
   onSelectTheme,
+  license,
+  onOpenSubscription,
   transferOpen,
   activeTransferCount,
   onToggleTransfers,
@@ -74,16 +82,20 @@ export const TopBar: React.FC<TopBarProps> = ({
   onQuickConnect,
   onNewSite,
 }) => {
+  const { locale, setLocale, t } = useI18n();
   const [uri, setUri] = useState("");
   const [focused, setFocused] = useState(false);
   const [paneMenuOpen, setPaneMenuOpen] = useState(false);
   const [themeMenuOpen, setThemeMenuOpen] = useState(false);
+  const [langMenuOpen, setLangMenuOpen] = useState(false);
   const paneMenuRef = useRef<HTMLDivElement>(null);
   const themeMenuRef = useRef<HTMLDivElement>(null);
+  const langMenuRef = useRef<HTMLDivElement>(null);
   const activeTheme = getAppTheme(themeId);
+  const activeLocaleOption = LOCALE_OPTIONS.find((l) => l.id === locale) ?? LOCALE_OPTIONS[0];
 
   useEffect(() => {
-    if (!paneMenuOpen && !themeMenuOpen) return;
+    if (!paneMenuOpen && !themeMenuOpen && !langMenuOpen) return;
     const onDocDown = (ev: MouseEvent) => {
       if (paneMenuRef.current && !paneMenuRef.current.contains(ev.target as Node)) {
         setPaneMenuOpen(false);
@@ -91,11 +103,15 @@ export const TopBar: React.FC<TopBarProps> = ({
       if (themeMenuRef.current && !themeMenuRef.current.contains(ev.target as Node)) {
         setThemeMenuOpen(false);
       }
+      if (langMenuRef.current && !langMenuRef.current.contains(ev.target as Node)) {
+        setLangMenuOpen(false);
+      }
     };
     const onKey = (ev: KeyboardEvent) => {
       if (ev.key === "Escape") {
         setPaneMenuOpen(false);
         setThemeMenuOpen(false);
+        setLangMenuOpen(false);
       }
     };
     window.addEventListener("mousedown", onDocDown);
@@ -104,16 +120,16 @@ export const TopBar: React.FC<TopBarProps> = ({
       window.removeEventListener("mousedown", onDocDown);
       window.removeEventListener("keydown", onKey);
     };
-  }, [paneMenuOpen, themeMenuOpen]);
+  }, [paneMenuOpen, themeMenuOpen, langMenuOpen]);
 
   const paneLabel =
     showLocalPane && showRemotePane
-      ? "双栏"
+      ? t("topbar.paneDual")
       : showLocalPane
-        ? "仅本地"
+        ? t("topbar.paneLocalOnly")
         : showRemotePane
-          ? "仅远程"
-          : "无文件栏";
+          ? t("topbar.paneRemoteOnly")
+          : t("topbar.paneNone");
 
   /** 提交快速直连 URI */
   const handleSubmit = async (e: React.FormEvent) => {
@@ -128,17 +144,19 @@ export const TopBar: React.FC<TopBarProps> = ({
         type="button"
         className={`btn-tool ${sidebarOpen ? "active" : ""}`}
         onClick={onToggleSidebar}
-        title="显示或隐藏左侧站点管理栏"
+        title={t("topbar.toggleSidebar")}
       >
         <PanelLeft size={14} />
-        站点
+        {t("sidebar.sites")}
       </button>
 
-      <div className="brand">
-        <div className="brand-mark">
-          <ArrowLeftRight size={14} />
-        </div>
-        <span>xiaorui_FTP</span>
+      <div className="brand" title={t("app.fullName")}>
+        <img
+          src="/app-icon.png"
+          alt={t("app.fullName")}
+          style={{ width: 22, height: 22, borderRadius: 6, flexShrink: 0 }}
+        />
+        <span>{t("app.shortName")}</span>
       </div>
 
       {/* 顶部命令栏式快速直连输入框（Ctrl+K 聚焦） */}
@@ -150,7 +168,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           onChange={(e) => setUri(e.target.value)}
           onFocus={() => setFocused(true)}
           onBlur={() => setFocused(false)}
-          placeholder="快速直连：sftp://user@host:22/path?jump=ops@bastion · ftps:// · s3:// · webdav://"
+          placeholder={t("topbar.quickConnectPlaceholder")}
           disabled={connecting}
         />
         {!uri && !focused && <kbd className="kbd-hint">Ctrl K</kbd>}
@@ -159,7 +177,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           className="btn btn-sm btn-primary"
           disabled={connecting || !uri.trim()}
         >
-          {connecting ? "连接中..." : "直连"}
+          {connecting ? t("topbar.connecting") : t("topbar.connect")}
         </button>
       </form>
 
@@ -169,10 +187,10 @@ export const TopBar: React.FC<TopBarProps> = ({
           className="btn btn-primary"
           style={{ height: 28, padding: "0 11px", fontSize: 12 }}
           onClick={onNewSite}
-          title="新建连接站点 (Ctrl+N)"
+          title={`${t("topbar.newSite")} (Ctrl+N)`}
         >
           <Plus size={14} />
-          新建站点
+          {t("topbar.newSite")}
         </button>
 
         <span className="topbar-sep" />
@@ -181,10 +199,10 @@ export const TopBar: React.FC<TopBarProps> = ({
           type="button"
           className={`btn-tool ${localTerminalOpen ? "active" : ""}`}
           onClick={onToggleLocalTerminal}
-          title="打开本地终端（自动使用 Windows 默认终端配置）"
+          title={t("topbar.localTerminal")}
         >
           <Laptop size={14} />
-          本地终端
+          {t("topbar.localTerminal")}
         </button>
 
         {canOpenTerminal && (
@@ -192,10 +210,10 @@ export const TopBar: React.FC<TopBarProps> = ({
             type="button"
             className={`btn-tool ${terminalOpen ? "active" : ""}`}
             onClick={onToggleTerminal}
-            title="打开当前远程主机的 SSH 交互终端"
+            title={t("topbar.sshTerminal")}
           >
             <Terminal size={14} />
-            SSH 终端
+            {t("topbar.sshTerminal")}
           </button>
         )}
 
@@ -203,10 +221,10 @@ export const TopBar: React.FC<TopBarProps> = ({
           type="button"
           className={`btn-tool ${transferOpen ? "active" : ""}`}
           onClick={onToggleTransfers}
-          title="查看上传与下载传输队列"
+          title={t("topbar.transfers")}
         >
           <Download size={14} />
-          传输
+          {t("topbar.transfers")}
           {activeTransferCount > 0 && (
             <span className="inline-badge">{activeTransferCount}</span>
           )}
@@ -218,10 +236,10 @@ export const TopBar: React.FC<TopBarProps> = ({
           type="button"
           className={`btn-tool ${monitorOpen ? "active" : ""}`}
           onClick={onToggleMonitor}
-          title="显示或隐藏右侧实时系统监控与目录统计面板"
+          title={t("topbar.monitor")}
         >
           <Activity size={14} />
-          监控
+          {t("topbar.monitor")}
         </button>
 
         <div className="term-popover-anchor" ref={paneMenuRef}>
@@ -238,7 +256,7 @@ export const TopBar: React.FC<TopBarProps> = ({
 
           {paneMenuOpen && (
             <div className="term-settings-popover" style={{ width: 228 }}>
-              <div className="term-popover-section-title">文件分栏显示（独立于监控栏）</div>
+              <div className="term-popover-section-title">{t("topbar.paneSectionTitle")}</div>
 
               <button
                 type="button"
@@ -247,10 +265,10 @@ export const TopBar: React.FC<TopBarProps> = ({
               >
                 <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
                   <Laptop size={13} />
-                  左侧 · 本地文件栏
+                  {t("topbar.paneLocal")}
                 </span>
                 <span className={`term-toggle-pill ${showLocalPane ? "on" : ""}`}>
-                  {showLocalPane ? "显示" : "隐藏"}
+                  {showLocalPane ? t("topbar.shown") : t("topbar.hidden")}
                 </span>
               </button>
 
@@ -261,10 +279,10 @@ export const TopBar: React.FC<TopBarProps> = ({
               >
                 <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
                   <Server size={13} />
-                  右侧 · 远程文件栏
+                  {t("topbar.paneRemote")}
                 </span>
                 <span className={`term-toggle-pill ${showRemotePane ? "on" : ""}`}>
-                  {showRemotePane ? "显示" : "隐藏"}
+                  {showRemotePane ? t("topbar.shown") : t("topbar.hidden")}
                 </span>
               </button>
 
@@ -281,7 +299,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                   >
                     <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
                       <Columns2 size={13} color="var(--accent)" />
-                      恢复双栏（本地 + 远程）
+                      {t("topbar.restoreDual")}
                     </span>
                   </button>
                 </>
@@ -290,12 +308,12 @@ export const TopBar: React.FC<TopBarProps> = ({
           )}
         </div>
 
-        <div className="term-popover-wrap" ref={themeMenuRef}>
+        <div className="term-popover-anchor" ref={themeMenuRef}>
           <button
             type="button"
             className={`btn-tool ${themeMenuOpen ? "active" : ""}`}
             onClick={() => setThemeMenuOpen((v) => !v)}
-            title={`外观主题：${activeTheme.name}（应用与终端默认同步变色）`}
+            title={activeTheme.name}
           >
             <Palette size={14} />
             <span
@@ -309,7 +327,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                 flexShrink: 0,
               }}
             />
-            <span style={{ maxWidth: 96, overflow: "hidden", textOverflow: "ellipsis" }}>
+            <span style={{ maxWidth: 88, overflow: "hidden", textOverflow: "ellipsis" }}>
               {activeTheme.name}
             </span>
             <ChevronDown size={12} />
@@ -317,23 +335,22 @@ export const TopBar: React.FC<TopBarProps> = ({
 
           {themeMenuOpen && (
             <div
-              className="term-popover"
+              className="term-settings-popover"
               style={{
-                minWidth: 230,
+                width: 236,
                 maxHeight: 420,
                 overflowY: "auto",
-                right: 0,
-                left: "auto",
               }}
             >
               <div className="term-popover-section-title">
-                外观与终端主题 ({APP_THEMES.length})
+                {t("topbar.themesTitle", { count: APP_THEMES.length })}
               </div>
-              {APP_THEMES.map((t) => {
-                const selected = t.id === activeTheme.id;
+              {APP_THEMES.map((th) => {
+                const selected = th.id === activeTheme.id;
+                const locked = !hasProAccess(license) && !isFreeTheme(th.id);
                 return (
                   <button
-                    key={t.id}
+                    key={th.id}
                     type="button"
                     className="term-popover-toggle"
                     style={
@@ -342,7 +359,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                         : undefined
                     }
                     onClick={() => {
-                      onSelectTheme(t.id);
+                      onSelectTheme(th.id);
                       setThemeMenuOpen(false);
                     }}
                   >
@@ -354,8 +371,8 @@ export const TopBar: React.FC<TopBarProps> = ({
                           gap: 2,
                           padding: 2,
                           borderRadius: 4,
-                          background: t.ui.bg,
-                          border: `1px solid ${t.ui.borderStrong}`,
+                          background: th.ui.bg,
+                          border: `1px solid ${th.ui.borderStrong}`,
                         }}
                       >
                         <span
@@ -363,7 +380,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                             width: 8,
                             height: 8,
                             borderRadius: 2,
-                            background: t.ui.surface,
+                            background: th.ui.surface,
                           }}
                         />
                         <span
@@ -371,12 +388,68 @@ export const TopBar: React.FC<TopBarProps> = ({
                             width: 8,
                             height: 8,
                             borderRadius: 2,
-                            background: t.ui.accent,
+                            background: th.ui.accent,
                           }}
                         />
                       </span>
-                      <span>{t.name}</span>
+                      <span>{th.name}</span>
                     </span>
+                    {selected ? (
+                      <Check size={13} color="var(--accent)" />
+                    ) : locked ? (
+                      <span
+                        style={{
+                          fontSize: 10,
+                          fontWeight: 600,
+                          padding: "1px 5px",
+                          borderRadius: 999,
+                          background: "var(--accent-soft)",
+                          color: "var(--accent)",
+                        }}
+                      >
+                        Pro
+                      </span>
+                    ) : null}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        <div className="term-popover-anchor" ref={langMenuRef}>
+          <button
+            type="button"
+            className={`btn-tool ${langMenuOpen ? "active" : ""}`}
+            onClick={() => setLangMenuOpen((v) => !v)}
+            title={t("topbar.languageTitle")}
+          >
+            <Globe size={14} />
+            {activeLocaleOption.shortLabel}
+            <ChevronDown size={12} />
+          </button>
+
+          {langMenuOpen && (
+            <div className="term-settings-popover" style={{ width: 164 }}>
+              <div className="term-popover-section-title">{t("topbar.languageTitle")}</div>
+              {LOCALE_OPTIONS.map((opt) => {
+                const selected = opt.id === locale;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    className="term-popover-toggle"
+                    style={
+                      selected
+                        ? { background: "var(--surface-active)", fontWeight: 600 }
+                        : undefined
+                    }
+                    onClick={() => {
+                      setLocale(opt.id);
+                      setLangMenuOpen(false);
+                    }}
+                  >
+                    <span>{opt.label}</span>
                     {selected && <Check size={13} color="var(--accent)" />}
                   </button>
                 );
@@ -384,6 +457,29 @@ export const TopBar: React.FC<TopBarProps> = ({
             </div>
           )}
         </div>
+
+        <button
+          type="button"
+          className="btn-tool"
+          onClick={onOpenSubscription}
+          style={{
+            borderColor:
+              license && !license.active ? "var(--danger)" : "var(--accent)",
+            color:
+              license && !license.active ? "var(--danger)" : "var(--accent)",
+            fontWeight: 600,
+          }}
+          title={t("license.modalTitle")}
+        >
+          <Crown size={13} />
+          {!license || (license.plan === "trial" && license.active)
+            ? t("topbar.trialBadge", { days: license?.trialDaysRemaining ?? 7 })
+            : !license.active
+              ? t("topbar.trialExpiredBadge")
+              : license.plan === "yearly"
+                ? t("topbar.proYearlyBadge")
+                : t("topbar.proMonthlyBadge")}
+        </button>
       </div>
     </header>
   );

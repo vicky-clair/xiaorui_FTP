@@ -7,7 +7,12 @@
 
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { applyAppLocale } from "../utils/i18n";
+
+beforeEach(() => {
+  applyAppLocale("zh-CN");
+});
 
 vi.mock("../api/tauri", () => ({
   api: {

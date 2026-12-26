@@ -7,6 +7,7 @@ mod audit;
 mod commands;
 mod error;
 mod known_hosts;
+mod license;
 mod local_fs;
 mod local_metrics;
 mod local_pty;
@@ -51,12 +52,13 @@ pub fn run() {
 
             // 初始化系统托盘图标与右键菜单（左键单击呼出主窗口，右键支持显示/彻底退出）
             let show_item = MenuItem::with_id(app, "show", "显示主窗口", true, None::<&str>)?;
-            let quit_item = MenuItem::with_id(app, "quit", "退出 xiaorui_FTP", true, None::<&str>)?;
+            let quit_item =
+                MenuItem::with_id(app, "quit", "退出小瑞 TermiLink", true, None::<&str>)?;
             let tray_menu = Menu::with_items(app, &[&show_item, &quit_item])?;
 
             let mut tray_builder = TrayIconBuilder::with_id("main-tray")
                 .menu(&tray_menu)
-                .tooltip("xiaorui_FTP — 现代文件传输客户端")
+                .tooltip("小瑞 TermiLink SSH & SFTP")
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| match event.id().as_ref() {
                     "show" => show_main_window(app),
@@ -147,6 +149,8 @@ pub fn run() {
             commands::import_ssh_config_hosts,
             commands::get_app_settings,
             commands::set_minimize_to_tray,
+            commands::get_license_status,
+            commands::refresh_store_license,
             // 会话连接与生命周期管理
             commands::connect_saved_site,
             commands::connect_adhoc,

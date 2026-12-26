@@ -19,6 +19,7 @@ use uuid::Uuid;
 use crate::audit::{AuditCategory, AuditEntry, AuditLogger, AuditSeverity};
 use crate::error::{AppError, AppResult};
 use crate::known_hosts::{KnownHostEntry, KnownHostsStore};
+use crate::license::{LicenseManager, LicenseStatus};
 use crate::local_fs;
 use crate::local_metrics::LocalMetricsCollector;
 use crate::local_pty::{self, LocalShellOption, LocalTerminalDefaults};
@@ -79,6 +80,8 @@ pub struct AppState {
     pub known_hosts: Arc<KnownHostsStore>,
     /// 本地脱敏安全审计日志管理器（`audit.log.jsonl`）
     pub audit: AuditLogger,
+    /// 7 天试用与 Microsoft Store 订阅授权管理器（`license.json`）
+    pub license: LicenseManager,
     /// 轻量偏好配置文件路径（`settings.json`）
     settings_file: PathBuf,
     /// 关闭主窗口时是否最小化到系统托盘（原子无锁读取，供窗口事件钩子安全使用）
@@ -108,7 +111,8 @@ impl AppState {
         Ok(Self {
             store: SiteStore::new(app_data_dir.clone())?,
             known_hosts: Arc::new(KnownHostsStore::new(app_data_dir.clone())?),
-            audit: AuditLogger::new(app_data_dir)?,
+            audit: AuditLogger::new(app_data_dir.clone())?,
+            license: LicenseManager::load_or_init(&app_data_dir)?,
             settings_file,
             minimize_to_tray: AtomicBool::new(loaded_settings.minimize_to_tray),
             sessions: RwLock::new(HashMap::new()),
@@ -1968,7 +1972,7 @@ pub async fn open_terminal_window(
         .await
         .insert(label.clone(), session_id.clone());
 
-    let title = format!("{} ({}) — xiaorui_FTP 终端", info.name, info.host);
+    let title = format!("{} ({}) — 小瑞 TermiLink", info.name, info.host);
     if let Err(e) = WebviewWindowBuilder::new(&app, &label, WebviewUrl::App(url.into()))
         .title(&title)
         .inner_size(980.0, 620.0)
@@ -2006,7 +2010,7 @@ pub async fn open_local_terminal_window(
         .await
         .insert(label.clone(), "__local__".to_string());
 
-    let title = "本地终端 — xiaorui_FTP";
+    let title = "本地终端 — 小瑞 TermiLink";
     if let Err(e) = WebviewWindowBuilder::new(&app, &label, WebviewUrl::App(url.into()))
         .title(title)
         .inner_size(980.0, 620.0)
@@ -2151,6 +2155,22 @@ pub fn set_minimize_to_tray(
 ) -> AppResult<AppSettings> {
     state.ensure_main_window(&window, "set_minimize_to_tray")?;
     state.set_minimize_to_tray(enabled)
+}
+
+/// 获取当前 7 天试用与 Microsoft Store 订阅授权状态
+#[tauri::command]
+pub async fn get_license_status(state: State<'_, AppState>) -> AppResult<LicenseStatus> {
+    Ok(state.license.status().await)
+}
+
+/// 刷新/恢复 Microsoft Store 订阅权益（预留 Partner Center StoreId 挂接点）
+#[tauri::command]
+pub async fn refresh_store_license(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+) -> AppResult<LicenseStatus> {
+    state.ensure_main_window(&window, "refresh_store_license")?;
+    Ok(state.license.status().await)
 }
 
 #[cfg(test)]
