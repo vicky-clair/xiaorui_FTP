@@ -150,7 +150,7 @@ export const TopBar: React.FC<TopBarProps> = ({
         {t("sidebar.sites")}
       </button>
 
-      <div className="brand" title={t("app.fullName")}>
+      <div className="brand" title={t("app.fullName")} style={{ whiteSpace: "nowrap", flexShrink: 0 }}>
         <img
           src="/app-icon.png"
           alt={t("app.fullName")}

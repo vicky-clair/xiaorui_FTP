@@ -30,7 +30,7 @@ export const LOCALE_OPTIONS: LocaleOption[] = [
 
 const zhCN = {
   "app.fullName": "小瑞 TermiLink SSH & SFTP",
-  "app.shortName": "小瑞 TermiLink",
+  "app.shortName": "xiaorui TermiLink",
   "app.tagline": "极简、安全的现代 SSH 终端与 SFTP 文件传输工作台",
   "app.welcomeDesc":
     "选择一种协议快速新建连接，或按 Ctrl K 在顶部直连栏输入 URI 一键连接。纯 Rust 原生 x64 引擎，零 OpenSSL 依赖。",
@@ -184,7 +184,7 @@ export type I18nKey = keyof typeof zhCN;
 
 const zhTW: Record<I18nKey, string> = {
   "app.fullName": "小瑞 TermiLink SSH & SFTP",
-  "app.shortName": "小瑞 TermiLink",
+  "app.shortName": "xiaorui TermiLink",
   "app.tagline": "極簡、安全的現代 SSH 終端與 SFTP 檔案傳輸工作台",
   "app.welcomeDesc":
     "選擇一種協定快速建立連線，或按 Ctrl K 在頂部直連列輸入 URI 一鍵連線。純 Rust 原生 x64 引擎，零 OpenSSL 相依。",
@@ -336,7 +336,7 @@ const zhTW: Record<I18nKey, string> = {
 
 const enUS: Record<I18nKey, string> = {
   "app.fullName": "xiaorui TermiLink - SSH & SFTP",
-  "app.shortName": "TermiLink",
+  "app.shortName": "xiaorui TermiLink",
   "app.tagline": "Minimal, Secure SSH Terminal & SFTP File Transfer Workbench",
   "app.welcomeDesc":
     "Pick a protocol to create a connection, or press Ctrl K to quick-connect via URI. Pure Rust native x64 engine with zero OpenSSL.",
@@ -488,7 +488,7 @@ const enUS: Record<I18nKey, string> = {
 
 const jaJP: Record<I18nKey, string> = {
   "app.fullName": "xiaorui TermiLink - SSH & SFTP",
-  "app.shortName": "TermiLink",
+  "app.shortName": "xiaorui TermiLink",
   "app.tagline": "高速・安全な次世代 SSH ターミナル & SFTP ファイル転送クライアント",
   "app.welcomeDesc":
     "プロトコルを選んで新規接続するか、Ctrl K で上部バーに URI を入力してすぐ接続できます。純 Rust 製ネイティブ x64 エンジン（OpenSSL 不要）。",
