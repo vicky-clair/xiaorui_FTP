@@ -200,11 +200,12 @@ select:focus-visible {
 
 /* Top Bar */
 .topbar {
-  height: 50px;
-  padding: 0 12px;
+  min-height: 48px;
+  padding: 6px 12px;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  gap: 8px 10px;
   background: var(--surface);
   border-bottom: 1px solid var(--border);
   flex-shrink: 0;
@@ -292,6 +293,7 @@ select:focus-visible {
 .topbar-actions {
   margin-left: auto;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 5px;
   flex-shrink: 0;
@@ -933,8 +935,9 @@ select:focus-visible {
   padding: 7px 10px;
   border-bottom: 1px solid var(--border);
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 5px 6px;
   flex-shrink: 0;
   background: var(--surface);
   min-width: 0;
@@ -943,6 +946,7 @@ select:focus-visible {
 .pane-toolbar-actions {
   margin-left: auto;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 4px;
   flex-shrink: 0;
@@ -1258,12 +1262,13 @@ select:focus-visible {
 /* File Table */
 .file-list {
   flex: 1;
-  overflow-y: auto;
+  overflow: auto;
   min-height: 0;
 }
 
 .file-table {
   width: 100%;
+  min-width: 540px;
   border-collapse: collapse;
   table-layout: fixed;
 }
@@ -1279,6 +1284,7 @@ select:focus-visible {
   font-weight: 600;
   color: var(--text-muted);
   padding: 5px 10px;
+  white-space: nowrap;
   user-select: none;
 }
 

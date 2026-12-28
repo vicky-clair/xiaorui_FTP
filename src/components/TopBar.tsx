@@ -23,7 +23,7 @@ import {
   Zap,
 } from "lucide-react";
 import type { LicenseStatus } from "../types";
-import { hasProAccess, isFreeTheme } from "../utils/entitlement";
+import { FREE_EDITION, hasProAccess, isFreeTheme } from "../utils/entitlement";
 import { LOCALE_OPTIONS, useI18n } from "../utils/i18n";
 import { APP_THEMES, getAppTheme, type AppThemeId } from "../utils/themes";
 
@@ -458,28 +458,30 @@ export const TopBar: React.FC<TopBarProps> = ({
           )}
         </div>
 
-        <button
-          type="button"
-          className="btn-tool"
-          onClick={onOpenSubscription}
-          style={{
-            borderColor:
-              license && !license.active ? "var(--danger)" : "var(--accent)",
-            color:
-              license && !license.active ? "var(--danger)" : "var(--accent)",
-            fontWeight: 600,
-          }}
-          title={t("license.modalTitle")}
-        >
-          <Crown size={13} />
-          {!license || (license.plan === "trial" && license.active)
-            ? t("topbar.trialBadge", { days: license?.trialDaysRemaining ?? 7 })
-            : !license.active
-              ? t("topbar.trialExpiredBadge")
-              : license.plan === "yearly"
-                ? t("topbar.proYearlyBadge")
-                : t("topbar.proMonthlyBadge")}
-        </button>
+        {!FREE_EDITION && (
+          <button
+            type="button"
+            className="btn-tool"
+            onClick={onOpenSubscription}
+            style={{
+              borderColor:
+                license && !license.active ? "var(--danger)" : "var(--accent)",
+              color:
+                license && !license.active ? "var(--danger)" : "var(--accent)",
+              fontWeight: 600,
+            }}
+            title={t("license.modalTitle")}
+          >
+            <Crown size={13} />
+            {!license || (license.plan === "trial" && license.active)
+              ? t("topbar.trialBadge", { days: license?.trialDaysRemaining ?? 7 })
+              : !license.active
+                ? t("topbar.trialExpiredBadge")
+                : license.plan === "yearly"
+                  ? t("topbar.proYearlyBadge")
+                  : t("topbar.proMonthlyBadge")}
+          </button>
+        )}
       </div>
     </header>
   );

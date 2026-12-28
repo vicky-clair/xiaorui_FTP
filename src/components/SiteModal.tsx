@@ -22,7 +22,11 @@ interface SiteModalProps {
   initial?: SiteConfig | null;
   defaultProtocol?: Protocol;
   onClose: () => void;
-  onSaveAndConnect: (input: SiteInput, connectAfter: boolean) => Promise<void>;
+  onSaveAndConnect: (
+    input: SiteInput,
+    connectAfter: boolean,
+    openTerminalAfter?: boolean
+  ) => Promise<void>;
 }
 
 const S3_PRESETS = [
@@ -75,6 +79,7 @@ export const SiteModal: React.FC<SiteModalProps> = ({
   // 本地 ssh-agent 可用性检测与表单提交状态
   const [agentStatus, setAgentStatus] = useState<AgentStatus | null>(null);
   const [saveSecret, setSaveSecret] = useState(true);
+  const [openTerminalAfter, setOpenTerminalAfter] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [validationError, setValidationError] = useState<string | null>(null);
 
@@ -190,7 +195,7 @@ export const SiteModal: React.FC<SiteModalProps> = ({
     setValidationError(null);
     setSubmitting(true);
     try {
-      await onSaveAndConnect(buildInput(), connectAfter);
+      await onSaveAndConnect(buildInput(), connectAfter, protocol === "sftp" && openTerminalAfter);
       onClose();
     } catch {
       // 错误提示由上层 App 统一通过 Toast 展示，保持弹窗打开以便修正表单
@@ -209,7 +214,7 @@ export const SiteModal: React.FC<SiteModalProps> = ({
   }, [onClose, submitting]);
 
   const PROTO_TABS: { id: Protocol; label: string; icon: React.ReactNode }[] = [
-    { id: "sftp", label: "SFTP", icon: <Lock size={14} /> },
+    { id: "sftp", label: "SSH / SFTP", icon: <Lock size={14} /> },
     { id: "ftps_explicit", label: "FTPS", icon: <Shield size={14} /> },
     { id: "ftp", label: "FTP", icon: <Server size={14} /> },
     { id: "s3", label: "S3 对象", icon: <Cloud size={14} /> },
@@ -711,6 +716,19 @@ export const SiteModal: React.FC<SiteModalProps> = ({
                     onChange={(e) => setTlsSkipVerify(e.target.checked)}
                   />
                   忽略自签名 TLS 证书校验（仅限内网测试环境）
+                </label>
+              </div>
+            )}
+
+            {protocol === "sftp" && (
+              <div className="form-field full">
+                <label className="checkbox-row">
+                  <input
+                    type="checkbox"
+                    checked={openTerminalAfter}
+                    onChange={(e) => setOpenTerminalAfter(e.target.checked)}
+                  />
+                  连接后自动打开 SSH 交互终端（同一连接同时支持 SSH 终端与 SFTP 文件传输）
                 </label>
               </div>
             )}

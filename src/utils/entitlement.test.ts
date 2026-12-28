@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { LicenseStatus } from "../types";
 import {
+  FREE_EDITION,
   FREE_MAX_CONCURRENT_SESSIONS,
   hasProAccess,
+  hasProAccessForLicense,
   isFreeProtocol,
   isFreeTheme,
 } from "./entitlement";
@@ -26,13 +28,17 @@ function makeLicense(overrides: Partial<LicenseStatus>): LicenseStatus {
   };
 }
 
-describe("Plan A Freemium + Pro entitlement rules", () => {
-  it("grants Pro during 7-day trial and active subscription, restricts after expiry", () => {
-    expect(hasProAccess(null)).toBe(true);
-    expect(hasProAccess(makeLicense({ plan: "trial", active: true }))).toBe(true);
-    expect(hasProAccess(makeLicense({ plan: "monthly", active: true }))).toBe(true);
-    expect(hasProAccess(makeLicense({ plan: "yearly", active: true }))).toBe(true);
-    expect(hasProAccess(makeLicense({ plan: "trial", active: false, trialExpired: true }))).toBe(false);
+describe("Freemium + Free Edition entitlement rules", () => {
+  it("grants all features in Free Edition and enforces license rules when enabled", () => {
+    const expired = makeLicense({ plan: "trial", active: false, trialExpired: true });
+    expect(FREE_EDITION).toBe(true);
+    expect(hasProAccess(expired)).toBe(true);
+
+    expect(hasProAccessForLicense(null)).toBe(true);
+    expect(hasProAccessForLicense(makeLicense({ plan: "trial", active: true }))).toBe(true);
+    expect(hasProAccessForLicense(makeLicense({ plan: "monthly", active: true }))).toBe(true);
+    expect(hasProAccessForLicense(makeLicense({ plan: "yearly", active: true }))).toBe(true);
+    expect(hasProAccessForLicense(expired)).toBe(false);
   });
 
   it("preserves basic SFTP, 1 concurrent session, and Light/Dark themes in Free Base tier", () => {

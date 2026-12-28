@@ -703,7 +703,11 @@ export default function App() {
     }
   };
 
-  const handleSaveSite = async (input: SiteInput, connectAfter: boolean) => {
+  const handleSaveSite = async (
+    input: SiteInput,
+    connectAfter: boolean,
+    openTerminalAfter = false
+  ) => {
     let saved: SiteConfig;
     try {
       saved = await api.saveSite(input);
@@ -727,6 +731,11 @@ export default function App() {
             input.jumpPassphrase ?? undefined
           );
           await activateSession(sess);
+          if (openTerminalAfter && sess.supportsShell) {
+            setTerminalMode("ssh");
+            setTransferOpen(false);
+            setTerminalOpen(true);
+          }
         } catch (err) {
           handleConnectError(err, doConnect);
         } finally {
